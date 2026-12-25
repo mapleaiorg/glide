@@ -49,7 +49,9 @@ SAFETY_FLOOR: tuple[str, ...] = (
 )
 
 # Provider vendors that run on this machine (local-only policy).
-LOCAL_VENDORS = frozenset({"hermon", "ollama", "lmstudio", "vllm", "fake", "local", "nemotron", "whisper-local"})
+LOCAL_VENDORS = frozenset(
+    {"hermon", "hermon-native", "ollama", "lmstudio", "vllm", "fake", "local", "nemotron", "whisper-local"}
+)
 HERMON_VENDORS = frozenset({"hermon", "hermon-infra"})
 
 
