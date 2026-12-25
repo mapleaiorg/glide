@@ -16,6 +16,7 @@ from ..brain.loop import STOPPED_BEFORE_SEND, Brain
 from ..authority.contract import managed_wire
 from ..clock import ActionTiming
 from ..commands import COORD_VERBS, ELEMENT_REF_VERBS, GUIDE_VERBS, MUTATING, Command, describe_command, parse_line
+from ..continuity import superseded
 from ..elements import _clean_text
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
@@ -282,10 +283,11 @@ class WireSink(Executor):
         # The brain's stop check (SessionBrain sets it): asked again after the
         # last await before a line is posted.
         self.stopping = lambda: False
-        self.releasing = lambda: False
 
     async def execute(self, cmd, frame):
         s = self.s
+        if superseded() and not self.releasing():
+            return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
         # A second check covers direct MCP, routine and instant execution,
         # mode changes and the in-process sink before any native side effect.
         if s.mode != "dry-run" and managed_wire(s) and cmd.verb in MUTATING | {"move"}:
@@ -337,7 +339,7 @@ class WireSink(Executor):
                 item["ax_only"] = True
         decided = s.clock.now()
         await s.label("Working")
-        if self.stopping():
+        if self.stopping() or (superseded() and not self.releasing()):
             # A stop or interrupt landed while the label went out: post nothing.
             return ExecResult(cmd, error=STOPPED_BEFORE_SEND)
         if cmd.verb != "release" and not self.releasing() and s.frame_hold(frame) is not None:

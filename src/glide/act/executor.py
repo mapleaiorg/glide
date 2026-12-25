@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Callable
 
+from ..continuity import superseded
 from ..clock import SessionClock
 from ..commands import ELEMENT_VERBS, Command
 from ..safety.killswitch import KillSwitch
@@ -50,6 +51,7 @@ class Executor:
         self.killswitch = killswitch or KillSwitch()
         self.live = live
         self.user_event_count: Callable[[], int] | None = None
+        self.releasing: Callable[[], bool] = lambda: False
         self.held = HeldState()
         # Where the last posted pointer event went, and where the held mouse
         # button went down: release_all lets go there.
@@ -114,6 +116,10 @@ class Executor:
                 await asyncio.sleep(0.015)  # let the target see hover before the press
             if self.killswitch.stopped:
                 res.error = "stopped by kill switch"
+                break
+            # release_all() posts its cleanup directly, even after cancellation.
+            if superseded() and not self.releasing():
+                res.error = "interrupted before input"
                 break
             self.backend.post(ev)
             posted = index

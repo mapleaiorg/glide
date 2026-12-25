@@ -1386,6 +1386,15 @@ def cmd_replay(args) -> int:
 
 # ----------------------------------------------------------------------- bench
 def cmd_bench(args) -> int:
+    if args.target == "arena":
+        from .arena import run
+
+        if args.n < 1:
+            print("bench arena requires a positive -n", file=sys.stderr)
+            return 2
+        report = asyncio.run(run(args.n))
+        print(json.dumps(report, indent=2))
+        return 0 if report["passed"] else 1
     if args.target == "live" and sys.platform == "win32":
         print("bench live requires the macOS app", file=sys.stderr)
         return 2
@@ -1555,9 +1564,11 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("run", nargs="?", default="runs", help="run file or runs/ directory (latest)")
     rp.set_defaults(func=cmd_replay)
 
-    b = sub.add_parser("bench", help="measure capture and provider latency, or Live mode vs the planner (bench live)")
+    b = sub.add_parser(
+        "bench", help="measure capture, compare Live with the planner, or test offline Live races (arena)"
+    )
     common(b)
-    b.add_argument("target", nargs="?", default="capture", choices=["capture", "live"])
+    b.add_argument("target", nargs="?", default="capture", choices=["capture", "live", "arena"])
     b.add_argument("-n", type=int, default=10)
     b.add_argument("--provider", help="also ping this provider")
     b.add_argument("--provider-n", type=int, default=3)

@@ -1,0 +1,29 @@
+{
+  "base_commit": "8a1a0c4eadc0aee0a0b711e6a1cc51d52cfb865c",
+  "engine": "python",
+  "python": "3.15.3",
+  "baseline": {
+    "scenario": "synthetic-live-v1",
+    "rounds": 100,
+    "stale_dispatches": 100,
+    "changed_screen_accepted": 100,
+    "stable_screen_accepted": 100,
+    "interrupt_to_tool_exit_ms": {
+      "median": 0.0935,
+      "p95": 0.164
+    },
+    "passed": false
+  },
+  "candidate": {
+    "scenario": "synthetic-live-v1",
+    "rounds": 100,
+    "stale_dispatches": 0,
+    "changed_screen_accepted": 0,
+    "stable_screen_accepted": 100,
+    "interrupt_to_tool_exit_ms": {
+      "median": 0.0781,
+      "p95": 0.1792
+    },
+    "passed": true
+  }
+}

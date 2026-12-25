@@ -1,5 +1,15 @@
 # Maple Glide engineering ledger
 
+## Live interruption and verification
+
+[Design and MiniSkydive review](docs/architecture/live-continuity.md) ·
+[Offline measurements](docs/audit/live-continuity.json)
+
+Glide at `8a1a0c4` accepted a delayed target after interruption and a verdict
+after its frame changed. The updated Live path rejects both in the offline
+arena and retains the stable-frame control. The benchmark uses synthetic
+events and cannot qualify microphone latency or real desktop execution.
+
 ## GLIDE-NEXUS-002 · 2026-12-19
 
 Local branch `feat/glide-nexus-002-verified-execution`, base

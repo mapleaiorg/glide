@@ -25,10 +25,12 @@ from typing import Any
 
 from PIL import Image, ImageChops
 
-from .. import draw
+from .. import draw, instant
 from ..audio.utterance import is_stop
 from ..commands import POINTER, VERB_ALIASES, Command, Rejected, parse_line
+from ..continuity import Lease, Timeline, checkpoint, current, superseded
 from ..decide.base import Question
+from ..native import engine
 from ..types import Frame, ToolSpec
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
 from .resolve import Found, Resolver
@@ -149,10 +151,15 @@ def voiced(pcm: bytes, threshold: float = 0.01) -> bool:
     import array
     import math
 
+    if hasattr(engine, "voice_energy"):
+        total, count = engine.voice_energy(pcm)
+        return bool(count) and math.sqrt(total / count) / 32768 > threshold
     a = array.array("h")
     a.frombytes(pcm[: len(pcm) // 2 * 2][:4800])  # first 100 ms is plenty
     if not a:
         return False
+    if sys.byteorder != "little":
+        a.byteswap()
     return math.sqrt(sum(x * x for x in a[::4]) / len(a[::4])) / 32768 > threshold
 
 
@@ -286,6 +293,20 @@ class LiveAgent:
         self.last_tool_t = -1e9
         self.trace: list[dict[str, Any]] = []
         self.metrics = LiveMetrics()
+        self.timeline = Timeline(session.clock, self._connected)
+        self._reconnects = getattr(backend, "reconnects", 0)
+        self._floor = 0
+        self._revision = 0
+        self._completed = 0
+        self._leases: dict[asyncio.Task, Lease] = {}
+        self._delegate: asyncio.Task | None = None
+        self._delegate_call: tuple[str, Lease] | None = None
+        self._next_ref = 0
+        self._seen_ids: set[str] = set()
+        self._needs_full = True
+        self._disconnect_task: asyncio.Task | None = None
+        self.audio_overruns = 0
+        self._queued_bytes = 0
         self.refs: dict[str, Found] = {}
         self.tasks: set[asyncio.Task] = set()
         self._tool_tasks: dict[str, asyncio.Task] = {}
@@ -323,10 +344,26 @@ class LiveAgent:
             asyncio.create_task(self._frames()),
             asyncio.create_task(self._audio()),
         ]
+        for task in self.loops:
+            task.add_done_callback(self._pump_done)
+
+    def _pump_done(self, task: asyncio.Task) -> None:
+        # A broken audio/event stream means the user cannot reliably stop
+        # by voice. Treat a silent EOF or exception as a lost session.
+        error = None if task.cancelled() else task.exception()
+        if self.closed or self.audio_overruns or self.s.live is not self or self._disconnect_task is not None:
+            return
+        self.metrics.errors.append(type(error).__name__ if error else "Live stream ended")
+        self._interrupt("disconnected")
+        self._disconnect_task = asyncio.create_task(self._disconnect())
 
     async def close(self) -> None:
+        if self.closed:
+            return
         self.closed = True
-        self.cancel_tools()
+        tools = self.cancel_tools()
+        if tools:
+            await asyncio.wait(tools, timeout=0.25)
         # A provider disconnect initiates shutdown from the event loop task itself.
         others = [t for t in self.loops if t is not asyncio.current_task()]
         for t in others:
@@ -339,18 +376,70 @@ class LiveAgent:
         until they have let go of the session. The calling task is left
         alone: `task stop` is itself a tool and has to finish Session.stop
         and send its reply."""
+        self._advance("stopped")
         caller = asyncio.current_task()
         cancelled = [t for t in list(self.tasks) if t is not caller and not t.done()]
         for t in cancelled:
             t.cancel()
         return cancelled
 
+    def _advance(self, reason: str) -> None:
+        self.timeline.advance(reason)
+        self.refs.clear()
+        self._needs_full = True
+        if self._delegate and not self._delegate.done():
+            self._delegate.cancel()
+
+    def _connected(self) -> bool:
+        # A provider may reconnect while a tool is waiting for confirmation,
+        # before the next event arrives to advance the timeline.
+        return not self.closed and getattr(self.backend, "reconnects", 0) == self._reconnects
+
+    def _sync_backend(self) -> None:
+        count = getattr(self.backend, "reconnects", 0)
+        if count != self._reconnects:
+            self._reconnects = count
+            self._interrupt("reconnected")
+
+    def _interrupt(self, reason: str = "interrupted") -> None:
+        active = any(not t.done() for t in self._leases) or (self._delegate and not self._delegate.done())
+        self._advance(reason)
+        for task in tuple(self._leases):
+            if not task.done():
+                task.cancel()
+        # Ask for a new observation through the existing client capture stream.
+        if active or reason == "reconnected":
+            self._floor = self.s.ring.seq
+        if (active or reason == "reconnected") and hasattr(self.s, "fresh_after"):
+            self.s.fresh_after = self.s.clock.now()
+
     def feed_audio(self, pcm: bytes) -> None:
         """Client mic PCM16 24 kHz. Never blocks the receive loop."""
+        if self.closed or self.audio_overruns:
+            return
         try:
+            if self._queued_bytes + len(pcm) > 480_000:
+                raise asyncio.QueueFull
             self.audio_q.put_nowait(pcm)
+            self._queued_bytes += len(pcm)
         except asyncio.QueueFull:
-            pass
+            # Discard the entire backlog. Never splice the tail of a command
+            # onto a different utterance or allow delayed input to dispatch.
+            self.audio_overruns += 1
+            self._interrupt()
+            self.heard_stop = True
+            self.timeline.record("audio", "overrun")
+            while not self.audio_q.empty():
+                self.audio_q.get_nowait()
+            self._queued_bytes = 0
+            self.audio_q.put_nowait(None)
+            # The send pump itself may be stalled in the provider socket.
+            if self.s.live is self:
+                self._disconnect_task = asyncio.create_task(self._disconnect())
+
+    async def _disconnect(self):
+        if self.s.live is self:
+            await self.s.live_stop(disconnected=True)
 
     # ------------------------------------------------------------------- pumps
     async def _audio(self) -> None:
@@ -358,10 +447,15 @@ class LiveAgent:
             pcm = await self.audio_q.get()
             if pcm is None:
                 return
+            self._queued_bytes -= len(pcm)
             self.metrics.audio_s += len(pcm) / 2 / 24000
             if voiced(pcm):
-                self.last_voice_t = self.s.clock.now()
+                now = self.s.clock.now()
+                if now - self.last_voice_t >= 1:
+                    self.timeline.record("audio", "voice")
+                self.last_voice_t = now
             await self.backend.send_audio(pcm, 24000)
+            self._sync_backend()
 
     def frame_gap(self) -> float:
         """Seconds between frames right now (see __init__)."""
@@ -387,13 +481,14 @@ class LiveAgent:
         last_seq, last_sent, prev = 0, -1e9, None
         while True:
             f = await ring.wait_for(lambda f, after=last_seq: f.seq > after, timeout=5)
+            self._sync_backend()
             if f is None:
                 f = ring.newest()
                 idle = getattr(self.backend, "idle_s", 0.0)
                 # While the client holds frames the newest one may be stale:
                 # never resend it as if it were the screen now.
                 held = getattr(self.s, "frames_held", None) is not None or (f is not None and self.frame_held(f))
-                if f is not None and prev is not None and idle > self.keepalive_s and not held:
+                if f is not None and f.seq > self._floor and prev is not None and idle > self.keepalive_s and not held:
                     await self.backend.send_frame(f)  # keeps the 120 s idle timer away
                 continue
             # Wait out the gap, but wake early when the user starts talking.
@@ -401,7 +496,7 @@ class LiveAgent:
                 await asyncio.sleep(min(wait, 0.1))
             f = ring.newest()
             last_seq = f.seq
-            if self.frame_held(f):
+            if f.seq <= self._floor or self.frame_held(f):
                 self.metrics.frames_skipped += 1
                 continue
             try:
@@ -409,7 +504,7 @@ class LiveAgent:
                     img = im.convert("RGB")
             except Exception:
                 continue
-            frac, box = diff_box(prev, img)
+            frac, box = diff_box(None if self._needs_full else prev, img)
             if box is None:
                 self.metrics.frames_skipped += 1
                 continue
@@ -417,7 +512,11 @@ class LiveAgent:
             if self.backend.prefers_crops and prev is not None and frac < self.crop_below:
                 send, note = self._crop(f, img, box)
                 self.metrics.crops_sent += 1
+            generation = self.timeline.generation
             if await self.backend.send_frame(send, note):
+                if generation == self.timeline.generation:
+                    self._needs_full = False
+                    self.timeline.record("screen", "crop" if note else "frame", f.seq)
                 self.metrics.frames_sent += 1
                 last_sent = time.monotonic()
                 prev = img
@@ -449,6 +548,14 @@ class LiveAgent:
 
     async def _on_event(self, ev: LiveEvent) -> None:
         s = self.s
+        if self.closed or self.audio_overruns or self._disconnect_task is not None:
+            return
+        # Legacy, in-memory diagnostic samples. Keep tail size independent
+        # of total session length; the structured history stores no payloads.
+        for samples in (self.trace, self.metrics.errors, self.metrics.speech_events, self.metrics.tool_calls):
+            if len(samples) > 512:
+                del samples[:-512]
+        self._sync_backend()
         if ev.kind == "tool_call":
             if ev.call_id and (ev.call_id in self._tool_tasks or ev.call_id in self._answered):
                 # The same call again (a reconnect that resends it): never a
@@ -458,22 +565,55 @@ class LiveAgent:
                 if ev.call_id in self._answered:
                     await self._reply(ev, self._answered[ev.call_id])
                 return
+            if ev.call_id:
+                if ev.call_id in self._seen_ids:
+                    self.repeated_calls += 1
+                    await self.backend.send_tool_result(ev.call_id, ev.name, {"ok": False, "error": "expired call"})
+                    return
+                if len(self._seen_ids) >= 4096 or len(ev.call_id) > 256:
+                    # Exhausting the replay budget must never disable Stop.
+                    if ev.name == "task" and ev.args.get("op") == "stop":
+                        await s.stop()
+                        await self.backend.send_tool_result(ev.call_id, ev.name, {"ok": True})
+                    else:
+                        await self.backend.send_tool_result(
+                            ev.call_id, ev.name, {"ok": False, "error": "session limit: restart Live"}
+                        )
+                    return
+                self._seen_ids.add(ev.call_id)
+            if len(self._leases) >= 16:
+                if ev.name == "task" and ev.args.get("op") == "stop":
+                    await self.s.stop()
+                    await self._reply(ev, {"ok": True})
+                    return
+                self.timeline.record("agent", "overload")
+                await self._reply(ev, {"ok": False, "error": "busy: too many pending calls"})
+                return
             if self.heard_stop:
                 self.trace.append({"t": round(s.clock.now(), 3), "refused_after_stop": ev.name})
                 await self._reply(ev, {"ok": False, "error": HEARD_STOP})
                 return
-            t = asyncio.create_task(self._tool(ev))
+            lease = self.timeline.issue()
+            token = current.set(lease)
+            try:
+                t = asyncio.create_task(self._tool(ev))
+            finally:
+                current.reset(token)
+            self._leases[t] = lease
             self.tasks.add(t)
             if ev.call_id:
                 self._tool_tasks[ev.call_id] = t
 
             def _done(task: asyncio.Task, cid: str = ev.call_id) -> None:
                 self.tasks.discard(task)
+                self._leases.pop(task, None)
                 if cid:
                     self._cancelled_calls.discard(cid)
                     self._barged.discard(cid)
                     # Cancelled before it answered: still never run again.
                     self._answered.setdefault(cid, {"ok": False, "error": "cancelled"})
+                    while len(self._answered) > 64:
+                        self._answered.pop(next(iter(self._answered)))
                     if self._tool_tasks.get(cid) is task:
                         self._tool_tasks.pop(cid, None)
 
@@ -481,20 +621,40 @@ class LiveAgent:
         elif ev.kind == "tool_cancel":
             for cid in ev.args.get("ids") or ():
                 cid_str = str(cid)
+                # The delegate outlives its tool acknowledgement. Revoke its
+                # original lease even if the short-lived tool has exited.
+                if self._delegate_call and cid_str == self._delegate_call[0]:
+                    self._delegate_call[1].revoked = True
+                    if self._delegate and not self._delegate.done():
+                        self._delegate.cancel()
                 task = self._tool_tasks.get(cid_str)
                 if task is not None and not task.done():
+                    self._leases[task].revoked = True
                     self._cancelled_calls.add(cid_str)
                     task.cancel()
         elif ev.kind == "transcript_in":
-            self.user_text = (self.user_text + ev.text) if not ev.final else ev.text
+            self.user_text = ((self.user_text + ev.text) if not ev.final else ev.text)[-4096:]
+            # Partial speech is advisory. Increase screen cadence without
+            # acting or interpreting "stop the timer" as a cancellation.
+            self.last_voice_t = s.clock.now()
+            stop_candidate = not ev.final and is_stop(self.user_text)
+            kind = "final" if ev.final else ("stop_candidate" if stop_candidate else "partial")
+            if kind == "partial":
+                try:
+                    hint = instant.match(self.user_text)
+                except instant.InstantError:
+                    hint = None
+                if hint:
+                    kind = "candidate_" + hint.kind
+            self.timeline.record("speech", kind)
             self.trace.append({"t": round(s.clock.now(), 3), "user": self.user_text[-200:]})
-            await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
-            if ev.final and self.duplex and is_stop(ev.text):
+            if ev.final and is_stop(ev.text):
                 await self._spoken_stop()
+            await s.emit("live.transcript", role="user", text=self.user_text[-400:], final=ev.final)
         elif ev.kind == "transcript_out":
             if self.heard_stop:
                 return
-            self.agent_text += ev.text
+            self.agent_text = (self.agent_text + ev.text)[-4096:]
             await s.emit("live.transcript", role="agent", text=self.agent_text[-400:], final=False)
         elif ev.kind == "audio_out":
             if self.speak and not self.heard_stop:
@@ -506,11 +666,12 @@ class LiveAgent:
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
                 self.user_text = ""
+                self.heard_stop = False
                 if self.duplex:
-                    self.heard_stop = False
                     await self._barge_in()
             await s.emit("live.activity", who="user", active=ev.active)
         elif ev.kind == "interrupted":
+            self._interrupt()
             # Discard the partial reply before either turn_complete or the next reply arrives.
             self.agent_text = ""
             self.playing_until = NOT_PLAYING
@@ -536,7 +697,7 @@ class LiveAgent:
         for cid, task in list(self._tool_tasks.items()):
             if not task.done():
                 self._barged.add(cid)
-                task.cancel()
+        self._interrupt()
         if s.clock.now() < self.playing_until + PLAYBACK_SLACK_S:
             self.playing_until = NOT_PLAYING
             self.agent_text = ""
@@ -549,12 +710,15 @@ class LiveAgent:
         stop like Esc twice (tools, a delegated job), drop the agent's queued
         voice, and refuse its tool calls until the user speaks again."""
         s = self.s
+        self._interrupt()
         self.heard_stop = True
         self.playing_until = NOT_PLAYING
         self.agent_text = ""
         self.trace.append({"t": round(s.clock.now(), 3), "spoken_stop": True})
-        await s.emit("live.activity", who="agent", active=False, interrupted=True)
+        # Session.stop cancels jobs before its first await. A slow transcript
+        # or playback client must never keep the previous command alive.
         await s.stop()
+        await s.emit("live.activity", who="agent", active=False, interrupted=True)
 
     # ------------------------------------------------------------------- tools
     async def _tool(self, ev: LiveEvent) -> None:
@@ -569,11 +733,20 @@ class LiveAgent:
             "draw": self.tool_draw,
         }.get(ev.name)
         try:
+            checkpoint()
+            if ev.name in ("find", "act", "draw", "check") and self._floor and self.s.ring.seq <= self._floor:
+                await self.s.ring.wait_for(lambda f: f.seq > self._floor, timeout=1.2)
+                checkpoint()
+                if self.s.ring.seq <= self._floor:
+                    raise ValueError("waiting for a new observation")
             result = await handler(**ev.args) if handler else {"ok": False, "error": f"unknown tool {ev.name}"}
+            if not (ev.name == "task" and ev.args.get("op") == "stop"):
+                checkpoint()
         except asyncio.CancelledError:
             if ev.call_id in self._cancelled_calls:
                 self._cancelled_calls.discard(ev.call_id)
                 raise
+            self.timeline.record("agent", "cancelled")
             barged = ev.call_id in self._barged
             self._barged.discard(ev.call_id)
             result = {"ok": False, "error": BARGED_IN if barged else "stopped by the user"}
@@ -585,6 +758,8 @@ class LiveAgent:
             result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
         done = self.s.clock.now()
         self.last_tool_t = done
+        self.timeline.record("agent", "returned" if result.get("ok") else "failed")
+        self._completed += 1
         self.metrics.tool_calls.append(
             {"t": t0, "done_t": done, "name": ev.name, "args": ev.args, "ok": bool(result.get("ok", True))}
         )
@@ -604,12 +779,17 @@ class LiveAgent:
             self.metrics.errors.append(f"tool reply: {exc}"[:200])
 
     def _ref(self, found: Found) -> str:
-        key = f"t{len(self.refs) + 1}"
+        checkpoint()
+        self._next_ref += 1
+        key = f"t{self._next_ref}"
+        if len(self.refs) >= 128:
+            self.refs.pop(next(iter(self.refs)))
         self.refs[key] = found
         return key
 
     async def tool_find(self, target: str = "") -> dict:
         f = await self.resolver.find(target, wait_s=0.6)
+        checkpoint()
         if f is None:
             return {"ok": True, "found": False, "target": target}
         await self.s.emit(
@@ -698,10 +878,15 @@ class LiveAgent:
                     resolved, err = await self._resolve_line(line.strip())
                     if err:
                         return {"ok": False, "done": done, "error": err}
+                    checkpoint()
+                    self._revision += 1
+                    self.timeline.record("action", "submitted")
                     out = await self.s.live_act([resolved])
+                    checkpoint()
                     status = out[-1] if out else "no result"
                     done.append(status)
                     self.last_act_t = self.s.clock.now()
+                    self.timeline.record("action", "refused" if act_failed(status) else "reported")
                     if act_failed(status):
                         if act_denied(status):
                             self.denials += 1
@@ -736,27 +921,60 @@ class LiveAgent:
         async with self.act_lock:
             if self.denials != denials:
                 return {"ok": False, "done": [], "error": QUEUED_AFTER_DENY}
+            checkpoint()
+            self._revision += 1
+            self.timeline.record("action", "draw")
             out = await self.s.live_act(ready)
+            checkpoint()
+            self.last_act_t = self.s.clock.now()
             if any(act_denied(o) for o in out):
                 self.denials += 1
         failed = any(o.startswith("busy") or "denied" in o or "error" in o or "not drawn" in o for o in out)
         return {"ok": not failed, "done": out}
 
     async def tool_check(self, question: str = "") -> dict:
-        if self.last_act_t is not None:
-            # look at a frame taken after the last action
-            await self.s.ring.wait_for(lambda f: f.t > self.last_act_t + 0.15, timeout=1.2)
-        frame = self.s.ring.newest()
+        # A check queued after act needs the resulting screen, not a frame
+        # taken during target resolution. Never hold the acting turn for inference.
+        async with self.act_lock:
+            revision = self._revision
+            after = self.last_act_t
+        ring = self.s.ring
+        if after is not None:
+            await ring.wait_for(lambda f: f.t > after + 0.15, timeout=1.2)
+        checkpoint()
+        changes = ring.changes
+        frame = ring.newest()
         if frame is None:
             return {"ok": False, "error": "no screen frame"}
+        if self.frame_held(frame) or frame.seq <= self._floor or (after is not None and frame.t <= after + 0.15):
+            self.timeline.record("verification", "no_evidence")
+            return {"ok": False, "error": "waiting for a fresh, shareable screen"}
+        if revision != self._revision or self.act_lock.locked():
+            return {"ok": False, "error": "action changed while waiting for evidence"}
         q = Question(name="check", kind="predicate", instructions=question or "Is the task done?")
         async with asyncio.timeout(8):
             answers = await self.decider.decide([q], images=[frame])
         self.metrics.decisions += 1
+        checkpoint()
+        if self.frame_held(frame) or self.act_lock.locked() or revision != self._revision or changes != ring.changes:
+            self.timeline.record("verification", "changed", frame.seq)
+            return {"ok": False, "error": "screen or action changed during verification"}
         p = answers[0].probability if answers else None
-        if p is None:
+        if p is None or not 0 <= p <= 1:
             return {"ok": False, "error": "no answer"}
-        return {"ok": True, "answer": "yes" if p >= 0.5 else "no", "probability": round(p, 2)}
+        answer = "yes" if p >= 0.5 else "no"
+        self.timeline.record("verification", answer, frame.seq)
+        return {"ok": True, "answer": answer, "probability": round(p, 2), "frame_seq": frame.seq}
+
+    def recall(self, seq: int) -> Frame | None:
+        """Local-only visual recall. Borrow an existing authorized ring entry."""
+        if not self._connected() or not any(
+            e.frame == seq and e.generation == self.timeline.generation
+            for e in self.timeline.events
+            if e.source == "screen" and e.kind == "frame"
+        ):
+            return None
+        return next((f for f in self.s.ring.latest(256) if f.seq == seq and not self.frame_held(f)), None)
 
     async def tool_say(self, text: str = "") -> dict:
         await self.s.emit("say", text=text[:300])
@@ -772,7 +990,14 @@ class LiveAgent:
                 t = await s.start(text, user=False)
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
-            watcher = asyncio.create_task(self._watch_delegate(t["task_id"]))
+            self._delegate = s.job
+            if superseded() and self._delegate:
+                self._delegate.cancel()
+            checkpoint()
+            lease = current.get()
+            cid = next((key for key, task in self._tool_tasks.items() if task is asyncio.current_task()), "")
+            self._delegate_call = (cid, lease) if cid and lease else None
+            watcher = asyncio.create_task(self._watch_delegate(t["task_id"], self._delegate))
             self.tasks.add(watcher)
             watcher.add_done_callback(self.tasks.discard)
             return {
@@ -790,10 +1015,10 @@ class LiveAgent:
             return {"ok": True}
         return {"ok": True, "tasks": [s.describe(t) for t in s.tasks.recent(8)]}
 
-    async def _watch_delegate(self, task_id: int) -> None:
-        job = self.s.job
+    async def _watch_delegate(self, task_id: int, job: asyncio.Task | None) -> None:
         if job is not None:
             await asyncio.gather(job, return_exceptions=True)
+        checkpoint()
         d = self.s.describe(self.s.tasks.get(task_id))
         note = (d.get("notes") or [""])[-1]
         await self.backend.send_text(f"[Glide note] Delegated task #{task_id} ended ({d['state']}): {note}"[:500])
@@ -804,11 +1029,14 @@ class LiveAgent:
         mins = max(1e-6, (self.s.clock.now() - m.started_t) / 60)
         return {
             "provider": self.backend.name,
+            "generations": self.timeline.generation,
+            "audio_overruns": self.audio_overruns,
+            "events": self.timeline.seq,
             "frames_sent": m.frames_sent,
             "frames_per_min": round(m.frames_sent / mins, 1),
             "crops_sent": m.crops_sent,
             "audio_s": round(m.audio_s, 1),
-            "tool_calls": len(m.tool_calls),
+            "tool_calls": self._completed,
             "usage": json.loads(json.dumps(m.usage.__dict__)),
             "cost_usd": round(m.usage.cost(self.backend.model) + mins * PER_MINUTE.get(self.backend.model, 0.0), 5),
             "resolver": dict(self.resolver.stats),

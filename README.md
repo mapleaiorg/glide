@@ -228,6 +228,10 @@ Live mode keeps one realtime multimodal model connected: it hears you continuous
 
 Turn it on with **Live** in the app's popover, or headless with `app/build/glide-client connect --target-app FixtureApp --mode background --live`. The headless client sends no microphone audio: Live sees the screen but does not hear you, so it is for tests and benchmarks, and its optional overlay never shows Listening. To talk to Live, use the app. `glide bench live` compares Live mode with the planner loop on `FixtureApp`. It reports the runs, success rate, and median and p95 latencies. For the first action it also splits the time into capture to model response, model response to input posted, and posted to result back. Add `--clients headless,overlay` to run the same requests with the companion overlay the app shows. Every run, failures included, goes to `results.json`.
 
+If you interrupt Glide while it is locating a target, the old lookup loses permission to act. A check that sees the screen change during verification asks for fresh evidence. If a Live stream fails or the microphone queue fills, restart Live to continue.
+
+Run `glide bench arena -n 100` to [test interruptions and screen changes offline](docs/architecture/live-continuity.md). It uses a simulated screen and requires no microphone, provider key or desktop permissions.
+
 Live mode is a preview. Results with real models are still being measured, and the OpenAI Realtime backend has not been run against the live API yet.
 
 ## The macOS app

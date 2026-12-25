@@ -13,6 +13,11 @@ fn decode<T: DeserializeOwned>(s: &str) -> PyResult<T> {
 }
 
 #[pyfunction]
+fn voice_energy(pcm: &[u8]) -> (u64, usize) {
+    super::voice_energy(pcm)
+}
+
+#[pyfunction]
 fn parse(
     line: &str,
     size: (Option<i64>, Option<i64>),
@@ -175,6 +180,7 @@ fn mapping(geometry: &str, operation: &str, x: f64, y: f64) -> PyResult<Option<(
 fn _glide_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ABI", 4)?;
     m.add_class::<Stream>()?;
+    m.add_function(wrap_pyfunction!(voice_energy, m)?)?;
     m.add_function(wrap_pyfunction!(resolve, m)?)?;
     m.add_function(wrap_pyfunction!(reported_held, m)?)?;
     m.add_function(wrap_pyfunction!(mapping, m)?)?;

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Callable, TextIO, Protocol
 if TYPE_CHECKING:
     from ..world import DigitalWorld
 
+from ..continuity import superseded
 from ..console import pad, truncate
 from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult, type_refusal
@@ -1087,7 +1088,7 @@ class Brain:
     def _stopping(self) -> bool:
         """The kill switch or an interrupt is set, outside the move back and
         release that let go of a held mouse button (those run after a stop)."""
-        return (self.killswitch.stopped or self.interrupted.is_set()) and not self._releasing
+        return (self.killswitch.stopped or self.interrupted.is_set() or superseded()) and not self._releasing
 
     def _skip_stopped(self, cmd: Command, timing: ActionTiming, held: set[str] | None = None) -> None:
         """The run stopped while this line waited for the gate (the decider,

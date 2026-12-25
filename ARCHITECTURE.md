@@ -1,5 +1,12 @@
 # MapleAI Glide architecture
 
+## Live session continuity
+
+[Interruption and verification](docs/architecture/live-continuity.md) describes
+how a Live call loses authority, which observations can support a check and
+how to replay the concurrency tests. The session timeline is local to the
+brain. The desktop wire contract is unchanged.
+
 ## GLIDE-NEXUS-002 · Operation admission
 
 [GLA-016](docs/architecture/GLA-016.md) describes operation.v1 negotiation,

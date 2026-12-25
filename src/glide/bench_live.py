@@ -390,7 +390,7 @@ class Bench:
             if mode == "live":
                 summ = agent.summary()
                 r.frames_to_model = agent.metrics.frames_sent
-                r.model_calls = len(agent.metrics.tool_calls)
+                r.model_calls = summ["tool_calls"]
                 g = agent.resolver.grounder
                 r.grounder_calls = g.calls if g else 0
                 r.cost_usd = summ["cost_usd"]
@@ -403,7 +403,7 @@ class Bench:
                     f"error {e}" for e in summ["errors"]
                 ]
                 (self.out_dir / f"trace-{tag}-{i}.json").write_text(
-                    json.dumps(agent.trace, indent=1, default=str), encoding="utf-8"
+                    json.dumps(agent.timeline.recent(limit=256), indent=1), encoding="utf-8"
                 )
                 audio.cancel()
                 await asyncio.gather(audio, return_exceptions=True)
