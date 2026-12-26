@@ -13,6 +13,7 @@ help:
 	@echo "make open        open app/build/Glide.app"
 	@echo "make doctor      check permissions, keys and models, with fixes in plain words"
 	@echo "make demo        safe dry run in the terminal with the scripted demo model (no key)"
+	@echo "make practice    build and open a standalone practice window on macOS"
 	@echo "make brain       run the brain on ws://127.0.0.1:8765 (the app starts one by itself)"
 	@echo "make dmg         dist/Glide.dmg with the brain inside (scripts/build_dmg.sh)"
 	@echo "make dmg-check   mount it and prove the app runs its bundled brain (scripts/check_dmg.sh)"
@@ -52,6 +53,11 @@ brain-only:
 
 open:
 	open app/build/Glide.app
+
+.PHONY: practice
+practice:
+	app/scripts/practice.sh
+	open "app/build/Glide Practice.app"
 
 $(PY):
 	scripts/install.sh --brain

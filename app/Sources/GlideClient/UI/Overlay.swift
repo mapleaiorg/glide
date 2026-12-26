@@ -111,7 +111,7 @@ struct OverlayRootView: View {
         ZStack(alignment: .topLeading) {
             Color.clear
             if !model.ink.isEmpty { InkLayer(inks: model.ink, origin: origin, time: pose.time) }
-            if !pose.trail.isEmpty && !Theme.Motion.reduce {
+            if model.drawsPointer && !pose.trail.isEmpty && !Theme.Motion.reduce {
                 Canvas { ctx, _ in
                     for d in pose.trail {
                         let p = local(d.point)
@@ -121,7 +121,7 @@ struct OverlayRootView: View {
                 }
                 .allowsHitTesting(false)
             }
-            if let r = model.ripple {
+            if model.visible, model.pointerEnabled, let r = model.ripple {
                 let k = max(0, (pose.time - r.time) / 0.6)
                 Circle().stroke(Theme.Palette.canopy, lineWidth: 2)
                     .frame(width: 26, height: 26)
@@ -131,12 +131,14 @@ struct OverlayRootView: View {
                     .allowsHitTesting(false)
             }
             if model.visible && onThisScreen {
-                BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
-                          burst: model.burstStart.map { pose.time - $0 })
-                    .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
-                    .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
-                    .allowsHitTesting(false)
+                if model.drawsPointer {
+                    BuddyView(state: model.state, micLevel: model.micLevel, time: pose.time, breath: pose.breath,
+                              burst: model.burstStart.map { pose.time - $0 })
+                        .scaleEffect(pose.scale, anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+                        .rotationEffect(.degrees(pose.tilt), anchor: UnitPoint(x: 16 / 28, y: 16 / 28))
+                        .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
+                        .allowsHitTesting(false)
+                }
                 if let b = model.bubble {
                     let flip = center.x + 24 + 264 > area.maxX
                     let w: CGFloat = 264, h: CGFloat = 140

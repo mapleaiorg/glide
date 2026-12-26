@@ -194,14 +194,22 @@ struct PopoverView: View {
                 .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
-            .help("Talk: hold \(state.companion.talk.display)")
-            TextField(state.mode == .guide ? "What would you like to learn?" : "Ask Glide to help with a task", text: $state.draft)
-                .textFieldStyle(.plain)
-                .font(T.body)
-                .foregroundStyle(P.ink)
-                .focused($askFocused)
-                .onSubmit { state.ask(state.draft) }
+            .accessibilityLabel(state.listening ? "Finish and send voice" : "Talk")
+            .help(state.listening ? "Finish and send voice" : "Talk with the microphone or hold \(state.companion.talk.display)")
+            if state.listening {
+                Text("Listening…").font(T.body)
+                Spacer()
+                Button("Send voice") { state.stopListening() }
+                    .buttonStyle(.borderedProminent).tint(P.canopy)
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                TextField(state.mode == .guide ? "What would you like to learn?" : "Ask Glide to help with a task", text: $state.draft)
+                    .textFieldStyle(.plain)
+                    .font(T.body)
+                    .foregroundStyle(P.ink)
+                    .focused($askFocused)
+                    .onSubmit { state.ask(state.draft) }
+            }
         }
         .padding(.leading, 6)
         .padding(.trailing, 8)
@@ -303,16 +311,16 @@ struct PopoverView: View {
     /// The latest answer in words: copy it, or type it into the field you were in.
     func answerCard(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeader(text: state.answerIsProblem ? "What happened" : "Answer",
+            SectionHeader(text: state.answerIsProblem ? "What happened" : (state.answerIsLaunchNotice ? "App launch" : "Answer"),
                           trailing: AnyView(Button("Dismiss") { state.answer = nil }.buttonStyle(LinkButton())))
             Text(text).font(T.body).foregroundStyle(P.ink).lineLimit(6).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
                 Button("Copy") { state.copyAnswer() }.buttonStyle(SecondaryButton())
-                if !state.answerIsProblem {  // an error is for reading, never for typing into an app
+                if !state.answerIsProblem && !state.answerIsLaunchNotice {
                     Button("Insert") { state.insertAnswer() }.buttonStyle(SecondaryButton())
                         .help("Types the answer into the field you were in, through the safety checks, in the current mode.")
-                } else {
+                } else if state.answerIsProblem {
                     Button("Copy a report") { state.copyReport() }.buttonStyle(SecondaryButton())
                         .help(DiagnosticReport.contents)
                 }

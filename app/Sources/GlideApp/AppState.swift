@@ -115,6 +115,7 @@ struct MenuBarActivity {
     let microphoneOpen: Bool
 
     var displayLabel: BuddyState {
+        if label == .paused && microphoneOpen { return .listening }
         guard label == .idle || label == .listening else { return label }
         return microphoneOpen ? .listening : .idle
     }
@@ -188,7 +189,7 @@ final class AppState: ObservableObject {
             session?.confirmCountdown = Double(countdown)
         }
     }
-    @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.visible = showBuddy } }
+    @Published var showBuddy: Bool { didSet { defaults.set(showBuddy, forKey: "showBuddy"); overlay.model.pointerEnabled = showBuddy } }
     @Published var followCursor: Bool { didSet { defaults.set(followCursor, forKey: "followCursor"); overlay.model.followPointer = followCursor } }
     @Published var speed: Double { didSet { defaults.set(speed, forKey: "speed") } }
     @Published var letModelSeeGlide: Bool { didSet { defaults.set(letModelSeeGlide, forKey: "seeGlide") } }
@@ -320,6 +321,7 @@ final class AppState: ObservableObject {
     /// The card holds what went wrong (an error, a lost connection), not an
     /// answer: it says so and offers no Insert.
     @Published var answerIsProblem = false
+    @Published private(set) var answerIsLaunchNotice = false
     /// Tries the brain again by itself after the connection drops.
     let reconnectPolicy = ReconnectPolicy()
     /// The try in progress after a drop; 0 when connected or not recovering.
@@ -496,7 +498,7 @@ final class AppState: ObservableObject {
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
-        followCursor = d.object(forKey: "followCursor") as? Bool ?? true
+        followCursor = d.object(forKey: "followCursor") as? Bool ?? false
         speed = d.object(forKey: "speed") as? Double ?? 0.5
         letModelSeeGlide = d.bool(forKey: "seeGlide")
         drawingOn = d.object(forKey: "drawingOn") as? Bool ?? true
@@ -531,6 +533,8 @@ final class AppState: ObservableObject {
         }
         if talkMoved { talkMovedNote = SystemShortcuts.movedNote() }
         Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
+        overlay.model.pointerEnabled = showBuddy
+        overlay.model.followPointer = followCursor
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
     }
@@ -693,14 +697,39 @@ final class AppState: ObservableObject {
                                              keySaved: account.map { KeychainStore.has(account: $0) } ?? false)
     }
 
-    /// Checks this app's own permissions for a request, records what it found
-    /// for `glide-client doctor`, and returns the problem that stops the request.
-    /// `--self-test` sessions use gray frames and ask for nothing, so nothing stops them.
+    private var lastPermissionWarning: (InputReadiness.Input, InputReadiness.Problem)?
+
+    func refreshPermissionWarning() {
+        guard let (input, warning) = lastPermissionWarning, answerIsProblem, answer == warning.full else { return }
+        if let next = checkReadiness(for: input), next != warning {
+            notify(CompanionNotice(short: next.short, full: next.full), state: .error)
+        }
+    }
+
+    /// Record this app's permissions for doctor. Self-tests use gray frames.
     func checkReadiness(for input: InputReadiness.Input) -> InputReadiness.Problem? {
         let permissions = currentPermissions()
         recordStatus(permissions)
         guard !quietSessions else { return nil }
-        return InputReadiness.blocking(permissions, for: input)
+        // A previous alert can outlive a permission change. Clear only the
+        // resolved permission notice, preserving unrelated answers and errors.
+        if let (priorInput, old) = lastPermissionWarning,
+           !InputReadiness.problems(permissions, for: priorInput).contains(old) {
+            lastPermissionWarning = nil
+            if answerIsProblem && answer == old.full {
+                answer = nil
+                answerIsProblem = false
+                answerNote = nil
+                let buddy = overlay.model
+                if buddy.bubble?.text == old.full { buddy.bubble = nil }
+                if buddy.state == .error && buddy.labelText == old.short {
+                    buddy.set(state: .idle, text: "")
+                }
+            }
+        }
+        let problem = InputReadiness.blocking(permissions, for: input)
+        if let problem { lastPermissionWarning = (input, problem) }
+        return problem
     }
 
     /// The grants macOS reports, plus whether this session's capture just
@@ -756,7 +785,7 @@ final class AppState: ObservableObject {
 
     func turnOn() {
         poweredOff = false
-        overlay.model.visible = showBuddy
+        overlay.model.visible = true
         shortcutsChanged?()
         connect()
     }
@@ -1435,7 +1464,9 @@ final class AppState: ObservableObject {
             overlay.model.set(state: .listening)
         } catch {
             endAudioCapture()
-            overlay.model.showError("Microphone unavailable")
+            notify(CompanionNotice(short: "Microphone unavailable",
+                                   full: "Glide couldn't start the microphone. Check the input in Settings or type your request."),
+                   state: .error)
         }
     }
 
@@ -1456,12 +1487,13 @@ final class AppState: ObservableObject {
         return MicrophoneChoice.resolve(uid: companion.microphoneUID, in: microphones.inputDevices())?.id
     }
 
-    func showAnswer(_ text: String) {
+    func showAnswer(_ text: String, launchNotice: Bool = false) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, forcedMode == nil else { return }  // the first-run dry run shows its own result
         answer = t
         answerNote = nil
         answerIsProblem = false
+        answerIsLaunchNotice = launchNotice
     }
 
     /// What went wrong, in full, in the answer card ("What happened").
@@ -1471,6 +1503,7 @@ final class AppState: ObservableObject {
         answer = t
         answerNote = nil
         answerIsProblem = true
+        answerIsLaunchNotice = false
     }
 
     /// The companion says it in a few words (40 characters at most), the
@@ -1519,7 +1552,7 @@ final class AppState: ObservableObject {
     /// current mode (Dry run only shows it). The popover closes first so
     /// focus goes back to that app.
     func insertAnswer(after delay: TimeInterval = 0.35) {
-        guard let answer else { return }
+        guard let answer, !answerIsProblem, !answerIsLaunchNotice else { return }
         guard let session, status == .connected else {
             answerNote = "Not connected to the brain."
             return
@@ -1582,13 +1615,14 @@ final class AppState: ObservableObject {
             if out.via == "dry-run" {
                 s.text = "Preview only · nothing opened"
                 let note = provider == "Demo" ? "Demo only previews. Switch to a working agent, then choose Background or Drive." : "Dry-run only. Choose Background to launch behind your windows or Drive to bring the app forward."
-                showAnswer(note)
+                showAnswer(note, launchNotice: true)
                 overlay.model.set(state: .idle, text: "Dry-run · nothing opened")
             } else if out.error == "open_not_found" {
                 s.text = "App or folder not found"
                 showProblem("Couldn’t find that app or folder. Check its name in Applications.")
             } else if out.ok, mode == .background, out.observed["open"] == "app" {
                 s.text += " in the background"
+                showAnswer("\(s.text). Use ⌘Tab to switch to it.", launchNotice: true)
                 overlay.model.set(state: .idle, text: s.text)
             }
         }

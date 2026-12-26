@@ -84,8 +84,10 @@ struct SettingsView: View {
                     }
                     Text("Careful waits for the screen to settle after every step.").font(T.callout).foregroundStyle(P.ink2)
                 }
-                Toggle("Show the buddy", isOn: $state.showBuddy)
+                Toggle("Show Glide’s pointer during tasks", isOn: $state.showBuddy)
+                    .help("Stop and approval controls stay available when the pointer is hidden.")
                 Toggle("Follow my cursor when idle", isOn: $state.followCursor)
+                    .disabled(!state.showBuddy)
             }
             Section(header: FormHeader("Drawing on screen")) {
                 Toggle(isOn: $state.drawingOn) {

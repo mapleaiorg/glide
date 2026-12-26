@@ -8,6 +8,8 @@ Use voice or text to operate desktop software. Glide can explain an unfamiliar s
 
 ## Try Glide
 
+On macOS, right-click Glide in the menu bar and choose **Play practice demo…**. Or run `make practice` to open a separate **Glide Practice** window without starting the agent. Space stops or replays the practice search. The demo uses simulated controls and needs no permissions.
+
 Open [docs/index.html](docs/index.html) in a browser. Choose **Guide** and select **Open only** in the sample project log. Compare Dry-run, Background and Drive. This local simulation needs no model, account or screen access.
 
 In the Mac app, choose a vision model and share a practice app in Private mode. Select **Guide** and try the four coaching buttons. Each prepares an editable question. Press Return to send it. You do the clicking and typing.
@@ -30,6 +32,8 @@ Select **Settings → Voice → Whisper Small** to keep dictation on the Mac. A 
 **Demo** always previews. Choose a working agent or use **Switch from Demo to installed Ollama**. Select **Background** for a launch behind your windows, or enable **Drive** to bring the app forward. Once connected, hold the Talk shortcut shown in the menu and say “Open Chrome Browser”. Release to finish. Dry-run only shows the plan.
 
 The menu bar has **Stop**, **Turn Off** and **Quit**. Stop cancels work and discards the current recording. Turn Off also closes the connection, releases shortcuts and stops the backend the app started. Turn On reconnects. Quit exits the app.
+
+If you click the microphone, choose **Send voice** when you finish. If you hold the Talk shortcut, releasing it sends your request. Background launches keep your current window in front. Use **⌘Tab** to switch apps. In **Settings → General**, turn off **Show Glide’s pointer during tasks** to keep just your Mac pointer. Stop and approval controls stay available.
 
 ## Install
 

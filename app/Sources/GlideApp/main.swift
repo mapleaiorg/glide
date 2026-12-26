@@ -9,6 +9,7 @@ import SwiftUI
 // utility around it (popover, onboarding, settings, history).
 //
 //   Glide.app                      normal launch
+//   GlideApp --practice            replay the local practice directory without starting a session
 //   GlideApp --shot popover|onboarding|settings|history [--theme light|dark] [--frame-file PATH]
 //                                     render one window with sample data for screenshots
 //                                     (no brain connection, no microphone, no prompts)
@@ -89,8 +90,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
 
-        state.overlay.model.visible = state.showBuddy
-        state.overlay.model.followPointer = state.followCursor
         state.overlay.show()
         indicatorObserver = state.$status.combineLatest(state.$live, state.$captureMode, state.$privateApp)
             .combineLatest(state.$label, state.$listening)
@@ -152,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// (under the menu bar, behind the notch, past an edge), the floating
     /// window opens on that screen instead (public #1007, #854).
     func showCommandBox() {
+        state.refreshPermissionWarning()
         if requestPanel != nil && state.listening { state.stop() }
         requestPanel?.orderOut(nil)
         requestPanel = nil
@@ -386,6 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                               action: #selector(togglePower), keyEquivalent: "")
         power.target = self
         m.addItem(.separator())
+        m.addItem(withTitle: "Play practice demo…", action: #selector(playPractice), keyEquivalent: "").target = self
         if let u = updates {
             let check = NSMenuItem(title: u.menuTitle, action: #selector(UpdateController.menuAction), keyEquivalent: "")
             check.target = u
@@ -407,6 +408,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc func stopNow() { state.stop() }
+    @objc func playPractice() { show("practice") }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        state.refreshPermissionWarning()
+    }
     @objc func togglePower() { state.poweredOff ? state.turnOn() : state.turnOff() }
 
     @objc func openSettingsWindow() { show("settings") }
@@ -443,6 +448,7 @@ enum AppWindows {
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
         var title = "Glide"
         switch name {
+        case "practice": return MainActor.assumeIsolated { PracticeDemo.window() }
         case "onboarding":
             // A first run picks up where it left off (a relaunch for Screen
             // Recording); Run onboarding again starts from the agent page.
@@ -562,7 +568,16 @@ final class Hotkey {
 
 let argv = CommandLine.arguments
 let app = NSApplication.shared
-if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
+if argv.contains("--practice") || Bundle.main.bundleIdentifier == "org.mapleai.glide.practice" {
+    let delegate = PracticeDelegate()
+    app.delegate = delegate
+    app.setActivationPolicy(.regular)
+    let practice = MainActor.assumeIsolated { PracticeDemo.window() }
+    practice.center()
+    practice.makeKeyAndOrderFront(nil)
+    app.activate(ignoringOtherApps: true)
+    withExtendedLifetime((delegate, practice)) { app.run() }
+} else if let i = argv.firstIndex(of: "--render-onboarding"), i + 1 < argv.count {
     exit(MainActor.assumeIsolated { OnboardingRender.run(to: argv[i + 1]) } ? 0 : 1)
 } else if let i = argv.firstIndex(of: "--shot"), i + 1 < argv.count {
     Shots.run(name: argv[i + 1], argv: argv)

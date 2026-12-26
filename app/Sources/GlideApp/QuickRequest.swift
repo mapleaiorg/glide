@@ -159,6 +159,7 @@ struct QuickRequest: View {
             focused = true
         } else {
             state.startListening()
+            if !state.listening && state.answerIsProblem { expand() }
         }
     }
     private func send() {
@@ -167,7 +168,10 @@ struct QuickRequest: View {
         } else {
             guard !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             state.ask(state.draft)
-            guard state.draft.isEmpty else { return }
+            guard state.draft.isEmpty else {
+                if state.answerIsProblem { expand() }
+                return
+            }
         }
         dismiss()
     }

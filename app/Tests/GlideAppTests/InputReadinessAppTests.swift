@@ -83,6 +83,72 @@ private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = 
     #expect(s.answer?.contains("is off for Glide, so no screen is sent") == true)
 }
 
+@MainActor @Test func restoredAccessUpdatesTheProblemWithoutReplayingTheRequest() {
+    let (s, _) = readinessState(.init(screenRecording: false, accessibility: false, microphone: .allowed))
+    s.draft = "Open Chrome Browser"
+    s.ask(s.draft)
+    #expect(s.answerIsProblem)
+    s.readPermissions = { .init(screenRecording: true, accessibility: false, microphone: .allowed) }
+    s.refreshPermissionWarning()
+    #expect(s.answer == InputReadiness.accessibility().full)
+    s.readPermissions = { .init(screenRecording: true, accessibility: true, microphone: .allowed) }
+    s.refreshPermissionWarning()
+    #expect(s.answer == nil && !s.answerIsProblem)
+    #expect(s.overlay.model.state == .idle && s.overlay.model.bubble == nil)
+    #expect(s.draft == "Open Chrome Browser" && s.pendingText.isEmpty)
+}
+
+@MainActor @Test func refreshingAccessLeavesUnrelatedProblemsAlone() {
+    let (s, _) = readinessState(.init(screenRecording: true, accessibility: false, microphone: .allowed))
+    s.ask("scroll down")
+    s.showProblem("Agent disconnected")
+    s.readPermissions = { .init(screenRecording: true, accessibility: true, microphone: .allowed) }
+    s.refreshPermissionWarning()
+    #expect(s.answer == "Agent disconnected" && s.answerIsProblem)
+}
+
+@MainActor @Test func hidingPointerKeepsApprovalAndStopAvailable() {
+    let (s, _) = readinessState(.init(screenRecording: true, accessibility: true, microphone: .allowed))
+    #expect(!s.followCursor && !s.overlay.model.followPointer)
+    s.showBuddy = false
+    var decisions: [Bool] = []
+    s.overlay.model.onConfirm = { _, decision in decisions.append(decision) }
+    s.overlay.model.requestConfirm(id: "test", summary: "Send this?", countdown: 30)
+    #expect(s.overlay.model.visible && !s.overlay.model.pointerEnabled)
+    #expect(s.overlay.model.confirm != nil && decisions.isEmpty)
+    s.stop()
+    #expect(decisions == [false])
+}
+
+@MainActor @Test func openingAnAppGivesVisibleFeedbackEvenWithThePointerOff() {
+    let (s, _) = readinessState(.init(screenRecording: true, accessibility: true, microphone: .allowed))
+    s.session = nil
+    s.mode = .background
+    s.showBuddy = false
+    let command = WireCommand(cmdID: "open", line: "open \"Chrome Browser\"")
+    s.commandDone(command, ExecOutcome(ok: true, via: "dry-run", observed: ["open": "app"]))
+    #expect(s.answerIsLaunchNotice && s.answer?.contains("Dry-run only") == true)
+    s.commandDone(command, ExecOutcome(ok: true, via: "workspace", observed: ["open": "app"]))
+    #expect(s.answerIsLaunchNotice && !s.answerIsProblem)
+    #expect(s.answer?.contains("in the background") == true && s.answer?.contains("⌘Tab") == true)
+    s.insertAnswer()
+    #expect(s.answerNote == nil)
+    s.commandDone(command, ExecOutcome(ok: false, error: "open_not_found", via: "workspace"))
+    #expect(s.answerIsProblem && !s.answerIsLaunchNotice)
+    s.showAnswer("A normal answer")
+    #expect(!s.answerIsLaunchNotice && !s.answerIsProblem)
+}
+
+@MainActor @Test func practiceWindowHasRoomForTheStageAndControls() throws {
+    _ = NSApplication.shared
+    let window = PracticeDemo.window()
+    let view = try #require(window.contentView)
+    view.layoutSubtreeIfNeeded()
+    #expect(view.fittingSize.width == 720)
+    #expect(view.fittingSize.height > 260)
+    #expect(window.styleMask.contains(.closable))
+}
+
 @MainActor @Test func talkShortcutWithTheMicrophoneOffDoesNotShowListening() {
     let mic = CountingMic()
     let (s, recorded) = readinessState(.init(screenRecording: true, accessibility: true, microphone: .denied), mic: mic)

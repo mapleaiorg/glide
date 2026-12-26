@@ -3,6 +3,23 @@ import Testing
 @testable import GlideClient
 
 @Suite struct CompanionLayoutTests {
+    @MainActor @Test func restingPointerIsOptionalAndHiddenPointerStaysHiddenDuringWork() {
+        let m = BuddyModel()
+        m.followPointer = false
+        #expect(!m.drawsPointer)
+        m.set(state: .paused)
+        #expect(!m.drawsPointer)
+        m.set(state: .working)
+        #expect(m.drawsPointer)
+        m.pointerEnabled = false
+        #expect(!m.drawsPointer && m.visible)
+        m.followPointer = true
+        #expect(!m.drawsPointer)
+        m.pointerEnabled = true
+        m.set(state: .idle)
+        #expect(m.drawsPointer)
+    }
+
     @Test func measuredPillStaysReachableAtEveryEdge() {
         let area = CGRect(x: 26, y: 39, width: 1240, height: 680)
         for x in [-70, 0, 610, 1240, 1310] {

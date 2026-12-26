@@ -98,12 +98,18 @@ public final class BuddyModel: ObservableObject {
     @Published public var micLevel: Double = 0
     @Published public var ink: [Ink] = []
     @Published public var visible = true
+    /// Pointer decoration is independent of Stop and human approval.
+    @Published public var pointerEnabled = true
+    var drawsPointer: Bool {
+        visible && pointerEnabled && (followPointer || flight != nil || previewing || holdUntil != nil
+            || tracePath != nil || (state != .idle && state != .paused))
+    }
     @Published public private(set) var burstStart: Double?
     @Published public private(set) var ripple: (point: CGPoint, time: Double)? {
         didSet {}
     }
 
-    public var followPointer = true
+    @Published public var followPointer = true
     // Keep controls still as the user moves toward them. Explicit flights
     // and guide points always take precedence over the resting position.
     var followsAtRest: Bool {
