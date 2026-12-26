@@ -80,56 +80,6 @@ extension AppState {
     }
 }
 
-/// A leaf with a rounded silhouette and a single, stationary cutout.
-/// Only the highlight moves. It never tracks or replaces the Mac cursor.
-private struct MapleSignal: View {
-    let active: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduced
-
-    private var leaf: Path {
-        let points: [(CGFloat, CGFloat)] = [
-            (30, 1), (37, 14), (43, 10), (41, 25), (50, 17), (51, 22),
-            (59, 21), (55, 32), (59, 35), (44, 46), (46, 52), (32, 49),
-            (31, 59), (27, 59), (28, 49), (14, 52), (16, 46), (1, 35),
-            (5, 32), (1, 21), (9, 22), (10, 17), (19, 25), (17, 10), (23, 14)
-        ]
-        let corners = points.map { CGPoint(x: $0.0, y: $0.1) }
-        func inset(_ a: CGPoint, toward b: CGPoint) -> CGPoint {
-            CGPoint(x: a.x + (b.x-a.x)*0.21, y: a.y + (b.y-a.y)*0.21)
-        }
-        var path = Path()
-        for (i, point) in corners.enumerated() {
-            let a = inset(point, toward: corners[(i + corners.count - 1) % corners.count])
-            let b = inset(point, toward: corners[(i + 1) % corners.count])
-            if i == 0 { path.move(to: a) } else { path.addLine(to: a) }
-            path.addQuadCurve(to: b, control: point)
-        }
-        path.closeSubpath()
-        return path
-    }
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1/24, paused: reduced || !active)) { time in
-            let phase = active && !reduced ? sin(time.date.timeIntervalSinceReferenceDate * 3.4) : 0
-            ZStack {
-                leaf.fill(LinearGradient(colors: [Color(nsColor: NSColor(hex: 0xffcb8f)), .orange,
-                                                 Color(nsColor: NSColor(hex: 0xfa4040)), P.canopy],
-                                         startPoint: .topLeading, endPoint: .bottomTrailing))
-                leaf.fill(RadialGradient(colors: [.white.opacity(0.48), .clear],
-                                         center: UnitPoint(x: 0.41 + phase * 0.18, y: 0.29),
-                                         startRadius: 0, endRadius: 21))
-                leaf.stroke(.white.opacity(0.78), lineWidth: 1.1)
-                DropShape().fill(Color(nsColor: NSColor(hex: 0x701128)))
-                    .frame(width: 21, height: 21).offset(y: 4)
-            }
-            .frame(width: 60, height: 60)
-            .shadow(color: P.canopy.opacity(0.23 + phase * 0.1), radius: 5, y: 3)
-        }
-        .frame(width: 60, height: 60)
-        .accessibilityHidden(true)
-    }
-}
-
 struct QuickRequest: View {
     @ObservedObject var state: AppState
     let width: CGFloat
@@ -146,6 +96,7 @@ struct QuickRequest: View {
     private var feedback: String {
         if state.poweredOff { return "Glide is off" }
         if state.listening { return "Return to send  ·  Esc to discard" }
+        if let problem = state.permissionWarning { return problem.short + "  ↗" }
         if state.answerIsProblem, let answer = state.answer { return answer }
         if busy { return state.label == .waiting ? "Review the request to continue" : "Esc to stop" }
         if let answer = state.answer { return answer }
@@ -201,7 +152,7 @@ struct QuickRequest: View {
             .overlay(Capsule().strokeBorder(.white.opacity(0.6)))
             .shadow(color: .black.opacity(0.18), radius: 5, y: 3)
             .padding(.top, -6)
-            Button(action: expand) {
+            Button(action: showDetails) {
                 Text(feedback).font(.system(size: 12, weight: .medium))
                     .lineLimit(2).multilineTextAlignment(.center)
                     .padding(.horizontal, 14).padding(.vertical, 6)
@@ -231,8 +182,21 @@ struct QuickRequest: View {
 
     private func voice() {
         guard state.canSummonQuickRequest else { expand(); return }
+        if state.currentPermissions().microphone == .notAsked {
+            PermissionsModel.open("Privacy_Microphone")
+            return
+        }
         state.startListening()
-        if !state.listening && state.answerIsProblem { expand() }
+        if !state.listening && state.answerIsProblem && state.permissionWarning == nil { expand() }
+    }
+
+    private func showDetails() {
+        switch state.permissionWarning?.id {
+        case "screen-recording": PermissionsModel.open("Privacy_ScreenCapture")
+        case "accessibility": PermissionsModel.open("Privacy_Accessibility")
+        case "microphone": PermissionsModel.open("Privacy_Microphone")
+        default: expand()
+        }
     }
 
     private func send() {
@@ -243,7 +207,7 @@ struct QuickRequest: View {
             guard !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             state.ask(state.draft)
             guard state.draft.isEmpty else {
-                if state.answerIsProblem { expand() }
+                if state.answerIsProblem && state.permissionWarning == nil { expand() }
                 return
             }
         }

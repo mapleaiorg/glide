@@ -711,6 +711,11 @@ final class AppState: ObservableObject {
 
     private var lastPermissionWarning: (InputReadiness.Input, InputReadiness.Problem)?
 
+    var permissionWarning: InputReadiness.Problem? {
+        guard let (_, problem) = lastPermissionWarning, answerIsProblem, answer == problem.full else { return nil }
+        return problem
+    }
+
     func refreshPermissionWarning() {
         guard let (input, warning) = lastPermissionWarning, answerIsProblem, answer == warning.full else { return }
         if let next = checkReadiness(for: input), next != warning {
@@ -1118,6 +1123,10 @@ final class AppState: ObservableObject {
             self?.commandDone(c, out)
         }
         s.events.error = { [weak self] e in
+            if e.code == "accessibility", let self, let problem = self.checkReadiness(for: .typed) {
+                self.showProblem(problem.full)
+                return
+            }
             if e.code == "insert" || e.code == "bad_event" { self?.insertFinished(ok: false, dryRun: false) }
             // The overlay shows the short line (ClientSession); when that
             // line could not say it all, the card has the whole reason.

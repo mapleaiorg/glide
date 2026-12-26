@@ -68,6 +68,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        MainActor.assumeIsolated {
+            if let icon = MapleSignal.dockIcon() { NSApp.applicationIconImage = icon }
+        }
         // Apps a crashed or killed run asked for their accessibility tree go back first.
         try? FileManager.default.createDirectory(at: UpdateController.profile, withIntermediateDirectories: true)
         SecureFieldMask.manualStateFile = UpdateController.profile.appendingPathComponent("manual-accessibility.json")
@@ -439,6 +442,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc func playPractice() { show("practice") }
     func applicationDidBecomeActive(_ notification: Notification) {
         state.refreshPermissionWarning()
+        state.recordStatus()
     }
     @objc func togglePower() { state.poweredOff ? state.turnOn() : state.turnOff() }
 

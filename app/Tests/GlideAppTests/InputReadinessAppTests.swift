@@ -91,9 +91,11 @@ private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = 
     s.readPermissions = { .init(screenRecording: true, accessibility: false, microphone: .allowed) }
     s.refreshPermissionWarning()
     #expect(s.answer == InputReadiness.accessibility().full)
+    #expect(s.permissionWarning?.id == "accessibility")
     s.readPermissions = { .init(screenRecording: true, accessibility: true, microphone: .allowed) }
     s.refreshPermissionWarning()
     #expect(s.answer == nil && !s.answerIsProblem)
+    #expect(s.permissionWarning == nil)
     #expect(s.overlay.model.state == .idle && s.overlay.model.bubble == nil)
     #expect(s.draft == "Open Chrome Browser" && s.pendingText.isEmpty)
 }
@@ -105,6 +107,7 @@ private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = 
     s.readPermissions = { .init(screenRecording: true, accessibility: true, microphone: .allowed) }
     s.refreshPermissionWarning()
     #expect(s.answer == "Agent disconnected" && s.answerIsProblem)
+    #expect(s.permissionWarning == nil)
 }
 
 @MainActor @Test func hidingPointerKeepsApprovalAndStopAvailable() {
@@ -199,6 +202,17 @@ private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = 
     #expect(s.overlay.model.confirm == nil)
     #expect(s.draft == "Unsaved draft" && s.pendingText.isEmpty)
     #expect(s.canSummonQuickRequest)
+}
+
+@MainActor @Test func mapleSignalRendersAsADockTile() throws {
+    _ = NSApplication.shared
+    let icon = try #require(MapleSignal.dockIcon())
+    #expect(icon.isValid && icon.size.width == icon.size.height)
+    if let path = ProcessInfo.processInfo.environment["GLIDE_REQUEST_PREVIEW"] {
+        let image = try #require(icon.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let png = try #require(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: path).appendingPathComponent("dock.png"))
+    }
 }
 
 @MainActor @Test func quickRequestRendersWithoutInputOrAConnection() throws {

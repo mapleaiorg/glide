@@ -10,7 +10,7 @@ Use **MapleAI Glide** in titles and on first mention, then **Glide**. Keep the c
 
 Use “Preview the plan” for Dry-run and “Show me where” for Guide. Explain which provider receives frames before inviting someone to share. Keep the live pointer’s tip aligned to the target. Render new screenshots using synthetic onboarding data.
 
-The Mac icon builds with `swift app/scripts/make_icon.swift`. When changing the path, match [GlideMark](../../app/Sources/GlideApp/Components.swift), the [icon recipe](../../app/scripts/make_icon.swift), [Linux icon](../../clients/linux/packaging/glide.svg), [standalone mark](../../assets/glide-mark.svg) and [favicon](../favicon.svg). Keep [credits](../../NOTICE.md) with redistributed software. Trademark clearance remains open.
+The Mac companion and its Dock tile use the rounded [MapleSignal](../../app/Sources/GlideApp/MapleSignal.swift) with a folded pointer. To refresh the [Dock artwork](../../assets/glide-dock.png), run `GLIDE_REQUEST_PREVIEW=/tmp app/scripts/test.sh --filter mapleSignalRendersAsADockTile`, copy the resulting `dock.png` to `assets/glide-dock.png`, then run `swift app/scripts/make_icon.swift`. The small menu mark and website retain the flat maple leaf. Keep [credits](../../NOTICE.md) with redistributed software. Trademark clearance remains open.
 
 ## Artwork
 
