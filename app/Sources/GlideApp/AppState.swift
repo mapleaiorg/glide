@@ -1228,6 +1228,7 @@ final class AppState: ObservableObject {
 
     private func discardCapture() {
         pendingText.removeAll()
+        label = .paused
         wantsLive = false
         endLive(notify: true)
         if listening {

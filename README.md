@@ -236,6 +236,20 @@ Live mode is a preview. Results with real models are still being measured, and t
 
 ## The macOS app
 
+### Quick requests (Mac preview)
+
+After setup, press **⌘⇧Space** (or your Open shortcut) when Glide is idle. Type a request and press Return. Choose **More** for the full controls. The bar shows the current mode and capture scope. Check them before sending. Your existing model, sharing choices and permission checks apply.
+
+![Quick request in Dry-run mode](docs/quick-request.png)
+
+**⌘D** starts a recording while the bar has focus. Wait for **Listening**, then press Return or choose **Send voice**. Press **⌘D** again to discard the recording and type, or Esc to discard and close. The microphone starts when you ask to talk. It can stream audio to your configured brain during recording. Discarding stops the request and cannot retract audio already shared.
+
+![Listening in the quick request bar](docs/quick-voice.png)
+
+During a task, the Open shortcut brings up the full controls. Use the **keyboard** on the floating label to stop the current request and start another. The **square** stops work. You can also right-click the menu-bar icon and choose **Stop and start a new request**. An interrupted recording cannot resubmit a late on-device transcript. Steps already performed stay in effect.
+
+### Build and setup
+
 Glide for Mac is a menu-bar app in `app/` (Swift, macOS 14 or later). It captures the screen, streams it with your voice to the Glide brain, and runs the brain's commands. Build it with the Command Line Tools; Xcode is not needed.
 
 ```bash
@@ -271,7 +285,7 @@ The on-device Canary model uses this setting for English (`en`), French (`fr`), 
 |---|---|
 | Screen Recording | frames for the model |
 | Accessibility | pressing buttons, focusing fields and inserting text; posting input; noticing when you touch the mouse or keyboard |
-| Microphone | push to talk, open only while the talk shortcut (⌃Space by default) is held |
+| Microphone | Hold the Talk shortcut, start a recording in the bar or popover, or explicitly turn on Live. Stop ends capture. |
 | Input Monitoring | only if macOS refuses the listen-only input tap without it |
 
 If screen capture cannot start, the overlay says why. Check Screen Recording for Glide under System Settings > Privacy & Security; after granting it, quit and reopen Glide, since macOS applies the permission only to a new launch. In Private mode, select an app and keep its window visible on the current desktop, then reconnect. Private mode never falls back to sharing your whole display.

@@ -144,12 +144,14 @@ public struct LabelPill: View {
     public let text: String
     public var time: Double = 0
     public var onStop: () -> Void
+    public var onSteer: (() -> Void)?
 
-    public init(state: BuddyState, text: String, time: Double = 0, onStop: @escaping () -> Void) {
+    public init(state: BuddyState, text: String, time: Double = 0, onSteer: (() -> Void)? = nil, onStop: @escaping () -> Void) {
         self.state = state
         self.text = text
         self.time = time
         self.onStop = onStop
+        self.onSteer = onSteer
     }
 
     public var body: some View {
@@ -157,22 +159,36 @@ public struct LabelPill: View {
             Circle().fill(state.dot).frame(width: 6, height: 6)
                 .opacity(state == .listening ? 0.55 + 0.45 * cos(2 * .pi * time / 1.2) : 1)
             labelText
+                .lineLimit(1)
+                .frame(maxWidth: 260, alignment: .leading)
+            if let onSteer {
+                Button(action: onSteer) {
+                    Image(systemName: "keyboard")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Theme.Palette.ink)
+                        .frame(width: 28, height: 28)
+                        .background(Theme.Palette.ink.opacity(0.08), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Stop and start a new request")
+                .accessibilityLabel("Stop and start a new request")
+            }
             Button(action: onStop) {
                 ZStack {
-                    Circle().fill(Theme.Palette.ink.opacity(0.10))
-                    RoundedRectangle(cornerRadius: 1.5).fill(Theme.Palette.ink).frame(width: 7, height: 7)
+                    Circle().fill(Color.black)
+                    RoundedRectangle(cornerRadius: 2).fill(Color.white).frame(width: 10, height: 10)
                 }
-                .frame(width: 18, height: 18)
+                .frame(width: 28, height: 28)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Stop task")
         }
         .padding(.leading, 10)
         .padding(.trailing, 4)
-        .frame(height: 26)
+        .frame(height: 36)
         .floatingSurface(Capsule(), material: .ultraThinMaterial)
         .fixedSize()
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel("Glide, \(text)")
     }
 

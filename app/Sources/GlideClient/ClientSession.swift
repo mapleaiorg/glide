@@ -333,6 +333,7 @@ public final class ClientSession {
 
     public func close() {
         stopped = true
+        discardSpeechFallback()
         connection.onEvent = nil
         connection.onOpen = nil
         connection.onClose = nil
@@ -523,6 +524,7 @@ public final class ClientSession {
     }
 
     public func resumeInput() {
+        discardSpeechFallback()
         stopped = false
         tap?.resetKillSwitch()
     }
@@ -561,6 +563,15 @@ public final class ClientSession {
     }
 
     let talk = TalkAudio()
+    private(set) var fallbackTask: Task<Void, Never>?
+
+    /// A recognizer may return long after the original request has stopped.
+    /// Cancelling the task also invalidates results after input has resumed.
+    private func discardSpeechFallback() {
+        fallbackTask?.cancel()
+        fallbackTask = nil
+        talk.begin(keeping: false)
+    }
     /// The kept recording (tests).
     var talkPCM: Data { talk.copy }
     var saidOnDeviceNotice = false
@@ -570,16 +581,21 @@ public final class ClientSession {
     /// to the brain like a typed request; when nothing on this Mac can
     /// transcribe it, the brain's message (which says what to set up) shows.
     func transcribeOnDevice(_ pcm: Data, after e: ErrorEvent) async {
+        guard !Task.isCancelled else { return }
         let recognizer = config.onDeviceSpeech
         let locale = config.speechLocale
         let choice = await SpeechFallback.choose(brainAsked: e.speech_fallback == true, recognizer: recognizer,
                                                  locale: locale, hasAudio: !pcm.isEmpty)
         var text: String?
-        if choice == .appleOnDevice, let recognizer {
+        if choice == .appleOnDevice, let recognizer, !Task.isCancelled {
             text = try? await recognizer.transcribe(pcm, locale: locale)
         }
         let heard = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        await MainActor.run { self.finishOnDevice(heard, after: e) }
+        await MainActor.run {
+            guard !Task.isCancelled, !self.stopped else { return }
+            self.fallbackTask = nil
+            self.finishOnDevice(heard, after: e)
+        }
     }
 
     func finishOnDevice(_ text: String, after e: ErrorEvent) {
@@ -595,12 +611,12 @@ public final class ClientSession {
             saidOnDeviceNotice = true
             overlay?.model.say(SpeechFallback.notice)
         }
-        resumeInput()
         send(EventType.inputTextAppend, InputTextAppend(text: text, spoken: true))
     }
 
     /// Push to talk pressed (not Live, which streams continuously).
     public func beginTalk() {
+        discardSpeechFallback()
         talk.begin(keeping: config.onDeviceSpeech != nil)
     }
 
@@ -656,8 +672,7 @@ public final class ClientSession {
     /// Start the always-on live session (voice + screen). Audio then goes to
     /// the live model continuously via `sendAudio`; no `endAudio` needed.
     public func startLive(provider: String? = nil) {
-        stopped = false
-        tap?.resetKillSwitch()
+        resumeInput()
         send(EventType.liveStart, LiveStart(provider: provider, speak: speakLive))
     }
 
@@ -995,8 +1010,9 @@ public final class ClientSession {
             if let e = try? env.payload(ErrorEvent.self) {
                 if e.code == "audio", e.speech_fallback == true, config.onDeviceSpeech != nil {
                     let pcm = talk.take()
-                    if !pcm.isEmpty {
-                        Task { await self.transcribeOnDevice(pcm, after: e) }
+                    if !pcm.isEmpty && !stopped {
+                        fallbackTask?.cancel()
+                        fallbackTask = Task { await self.transcribeOnDevice(pcm, after: e) }
                         return
                     }
                 }
@@ -1399,7 +1415,7 @@ public final class ClientSession {
         insertPending = false
         if scope == .escape {
             voice.flush()
-            talk.begin(keeping: false)  // discard any copy retained for on-device fallback
+            discardSpeechFallback()
             escapePressed()
             onUserStop?()
         }

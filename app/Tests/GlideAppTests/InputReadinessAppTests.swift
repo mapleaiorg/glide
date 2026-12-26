@@ -1,3 +1,4 @@
+import SwiftUI
 import Foundation
 import GlideClient
 import GlideCore
@@ -106,4 +107,57 @@ private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = 
     s.quietSessions = true
     #expect(s.checkReadiness(for: .typed) == nil)
     #expect(recorded().count == 1)
+}
+
+@MainActor @Test func quickRequestNeverReplacesWorkOnSummonOrInheritsApproval() {
+    let (s, _) = readinessState(.init(screenRecording: true, accessibility: true, microphone: .allowed))
+    s.onboarded = true
+    #expect(s.canSummonQuickRequest)
+    s.label = .thinking
+    #expect(!s.canSummonQuickRequest)
+    s.label = .idle
+    s.pendingText = ["Old task"]
+    #expect(!s.canSummonQuickRequest)
+    s.pendingText.removeAll()
+    var decisions: [Bool] = []
+    s.overlay.model.onConfirm = { _, decision in decisions.append(decision) }
+    s.overlay.model.requestConfirm(id: "old", summary: "Send this?", countdown: 60)
+    #expect(!s.canSummonQuickRequest)
+    s.draft = "Unsaved draft"
+    s.stop()
+    #expect(decisions == [false])
+    #expect(s.overlay.model.confirm == nil)
+    #expect(s.draft == "Unsaved draft" && s.pendingText.isEmpty)
+    #expect(s.canSummonQuickRequest)
+}
+
+@MainActor @Test func quickRequestRendersWithoutInputOrAConnection() throws {
+    _ = NSApplication.shared
+    let (s, _) = readinessState(.init(screenRecording: false, accessibility: false, microphone: .denied))
+    s.session = nil
+    s.status = .off
+    for voice in [false, true] {
+        s.listening = voice
+        let view = QuickRequest(state: s, width: 476, dismiss: {}, expand: {})
+        // The text field is an AppKit control. Exercise its real host
+        // off screen, where SwiftUI's ImageRenderer draws a placeholder.
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, voice ? .dark : .light))
+        let panel = RequestPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                 backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.contentView = host
+        panel.setContentSize(host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        #expect(host.bounds.width == 476)
+        #expect((120...170).contains(host.bounds.height))
+        #expect(panel.canBecomeKey && !panel.canBecomeMain)
+        if let path = ProcessInfo.processInfo.environment["GLIDE_REQUEST_PREVIEW"] {
+            let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            let png = try #require(image.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: path).appendingPathComponent(voice ? "talk.png" : "type.png"))
+        }
+    }
+    s.listening = false
 }

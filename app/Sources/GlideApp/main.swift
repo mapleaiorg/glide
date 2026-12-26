@@ -28,6 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var openHotkey: Hotkey?
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: NSPanel?
+    var requestPanel: RequestPanel?
     private var indicatorObserver: AnyCancellable?
     /// Built-in updates (design: src/glide/update.py): nothing is asked until the user clicks
     /// "Check for Updates…" or turns on the daily check.
@@ -74,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             u?.menuAction()
         }
         updates = u
+        state.overlay.model.onSteer = { [weak self] in self?.replaceRequest() }
         installMenu()
         u.start()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -150,6 +152,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// (under the menu bar, behind the notch, past an edge), the floating
     /// window opens on that screen instead (public #1007, #854).
     func showCommandBox() {
+        if requestPanel != nil && state.listening { state.stop() }
+        requestPanel?.orderOut(nil)
+        requestPanel = nil
         guard !popover.isShown else { return }
         if let p = commandPanel, p.isVisible {  // already open, maybe because the popover did not fit
             p.makeKeyAndOrderFront(nil)
@@ -305,7 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                                                          systemHeld: c.open.map(systemHolds) ?? false)
         if let open = c.open, openProblem == nil {
             let o = Hotkey(id: 3, keyCode: UInt32(open.keyCode), modifiers: open.carbonModifiers,
-                           down: { [weak self] in self?.openCommandBox() }, up: {})
+                           down: { [weak self] in self?.summon() }, up: {})
             if o.registered {
                 openHotkey = o
             } else {
@@ -374,6 +379,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let stop = m.addItem(withTitle: "Stop now", action: #selector(stopNow), keyEquivalent: "")
         stop.target = self
         stop.isEnabled = !state.poweredOff
+        let request = m.addItem(withTitle: "Stop and start a new request…", action: #selector(replaceRequest), keyEquivalent: "")
+        request.target = self
+        request.isEnabled = state.onboarded && !state.poweredOff
         let power = m.addItem(withTitle: state.poweredOff ? "Turn On Glide" : "Turn Off Glide",
                               action: #selector(togglePower), keyEquivalent: "")
         power.target = self

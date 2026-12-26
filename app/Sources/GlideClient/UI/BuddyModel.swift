@@ -104,9 +104,16 @@ public final class BuddyModel: ObservableObject {
     }
 
     public var followPointer = true
+    // Keep controls still as the user moves toward them. Explicit flights
+    // and guide points always take precedence over the resting position.
+    var followsAtRest: Bool {
+        followPointer && state != .working && state != .waiting
+            && (onSteer == nil || state == .idle || labelText.isEmpty)
+    }
     /// Global frame of the visible pill (for click routing), set by the view.
     public var pillRect: CGRect?
     public var onStop: (() -> Void)?
+    public var onSteer: (() -> Void)?
     public var onConfirm: ((String, Bool) -> Void)?
 
     var flight: Flight?
@@ -142,7 +149,7 @@ public final class BuddyModel: ObservableObject {
         }
         errorStart = s == .error ? Self.now : nil
         if s == .done { burstStart = Self.now }
-        stateReset = (s == .error || s == .done) ? Self.now + 4 : nil
+        stateReset = (s == .error || s == .done || (s == .paused && text == "Stopped")) ? Self.now + 4 : nil
         if s != .waiting, let c = confirm {
             // Never drop a pending confirmation silently: the brain is blocked
             // on the reply. Leaving the waiting state answers no.
@@ -356,7 +363,7 @@ public final class BuddyModel: ObservableObject {
                 p.scale = 1
                 if flightRipples { clickRipple(at: f.end) }
             }
-        } else if followPointer && state != .working && state != .waiting && !(holdUntil.map { t < $0 } ?? false) {
+        } else if followsAtRest && !(holdUntil.map { t < $0 } ?? false) {
             // Critically-damped-ish spring toward pointer + rest offset.
             let target = CGPoint(x: pointer.x + Theme.Buddy.restOffset.width, y: pointer.y + Theme.Buddy.restOffset.height)
             let k = 120.0, damp = 2 * sqrt(k) * 0.72

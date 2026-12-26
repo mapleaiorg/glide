@@ -11,6 +11,7 @@ final class FakeRecognizer: OnDeviceRecognizer {
     var allowed: Bool
     var result: Result<String, Error>
     var heard: [Data] = []
+    var beforeReturning: (@MainActor () -> Void)?
 
     init(onDevice: Bool = true, allowed: Bool = true, result: Result<String, Error> = .success("open safari")) {
         self.onDevice = onDevice
@@ -22,6 +23,7 @@ final class FakeRecognizer: OnDeviceRecognizer {
     func authorize() async -> Bool { allowed }
     func transcribe(_ pcm: Data, locale: Locale) async throws -> String {
         heard.append(pcm)
+        await beforeReturning?()
         return try result.get()
     }
 }
@@ -126,6 +128,35 @@ final class FakeRecognizer: OnDeviceRecognizer {
         try await waitFor { !errors().isEmpty }
         #expect(errors().map(\.message) == ["No key for OpenAI speech. See Settings."])
         #expect(!sent().contains { $0.type == EventType.inputTextAppend })
+    }
+
+    @Test func aLateRecognizerCannotRestartAfterStopOrOverrideNewInput() async throws {
+        for replace in [false, true] {
+            let recognizer = FakeRecognizer()
+            let (s, sent, errors) = session(recognizer)
+            recognizer.beforeReturning = { [weak s] in
+                s?.userStop()
+                if replace { s?.sendText("new request") }
+            }
+            talk(s)
+            audioError(s, fallback: true)
+            let pending = try #require(s.fallbackTask)
+            await pending.value
+            #expect(pending.isCancelled)
+            #expect(s.stopped == !replace)
+            #expect(errors().isEmpty)
+            let texts = sent().filter { $0.type == EventType.inputTextAppend }.compactMap { $0.data["text"]?.string }
+            #expect(texts == (replace ? ["new request"] : []))
+        }
+    }
+
+    @Test func aNewTypedRequestDiscardsAnyEarlierRecording() {
+        let (s, sent, _) = session(FakeRecognizer())
+        talk(s)
+        s.sendText("open Chrome")
+        audioError(s, fallback: true)
+        #expect(s.fallbackTask == nil && s.talkPCM.isEmpty)
+        #expect(sent().filter { $0.type == EventType.inputTextAppend }.count == 1)
     }
 
     @Test func withoutTheBrainsFlagNothingIsTranscribedHere() {
