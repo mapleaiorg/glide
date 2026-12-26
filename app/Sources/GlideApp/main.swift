@@ -29,20 +29,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var openHotkey: Hotkey?
     /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
     var commandPanel: NSPanel?
-    var requestPanel: RequestPanel?
+    var requestPanel: RequestPanel? {
+        didSet { state.overlay.model.compactPresented = requestPanel != nil }
+    }
     private var indicatorObserver: AnyCancellable?
     /// Built-in updates (design: src/glide/update.py): nothing is asked until the user clicks
     /// "Check for Updates…" or turns on the daily check.
     var updates: UpdateController?
     let updateItem = NSMenuItem(title: "Check for Updates…", action: nil, keyEquivalent: "")
 
-    /// An accessory app shows no menu bar, but AppKit still finds the editing shortcuts
-    /// (Cmd+V, Cmd+C, Cmd+A, Cmd+Z) through the main menu's key equivalents. Without one,
-    /// nothing sends them to the focused field, so a key could not be pasted.
+    /// Keep editing shortcuts available in the floating command field.
     func installMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Show Glide", action: #selector(showControls), keyEquivalent: "0").target = self
+        appMenu.addItem(withTitle: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",").target = self
+        appMenu.addItem(.separator())
         updateItem.target = updates
         updateItem.action = #selector(UpdateController.menuAction)
         appMenu.addItem(updateItem)
@@ -118,6 +121,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 guard let self else { return }
                 if self.state.modelOffer != nil, self.state.chatgptSignIn == .unchecked { self.state.checkChatGPTPlan() }
                 self.state.connect()
+                if self.state.disclosureAccepted && !self.state.needsDisclosure {
+                    self.showQuickRequest()
+                }
             }
         }
     }
@@ -134,8 +140,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// Opening Glide again (Dock, Finder, Spotlight) opens the command box,
     /// so it is reachable even when the menu-bar icon hides behind the notch.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !state.onboarded { show("onboarding") } else { openCommandBox() }
+        showControls()
         return false
+    }
+
+    @objc func showControls() {
+        if !state.onboarded {
+            show("onboarding")
+        } else if let panel = requestPanel, panel.isVisible {
+            // A Dock click must never discard an in-progress recording.
+            panel.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {
+            summon()
+        }
+    }
+
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = statusMenu(forDock: true)
+        menu.insertItem(withTitle: "Show Glide", action: #selector(showControls), keyEquivalent: "", at: 0).target = self
+        return menu
     }
 
     /// The command box: the popover under the menu-bar icon when the icon is
@@ -363,17 +387,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             statusMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 4), in: b)
             return
         }
-        if popover.isShown {
+        if let panel = requestPanel, panel.isVisible {
+            if state.listening { panel.makeKeyAndOrderFront(nil) }
+            else { panel.orderOut(nil); requestPanel = nil }
+        } else if popover.isShown {
             popover.performClose(nil)
         } else if let p = commandPanel, p.isVisible {
             p.close()
         } else {
-            showCommandBox()
+            showControls()
         }
     }
 
     /// Right-click (or Control-click) on the menu-bar icon.
-    func statusMenu() -> NSMenu {
+    func statusMenu(forDock: Bool = false) -> NSMenu {
         let m = NSMenu()
         m.autoenablesItems = false
         let stop = m.addItem(withTitle: "Stop now", action: #selector(stopNow), keyEquivalent: "")
@@ -403,7 +430,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         settings.target = self
         m.addItem(settings)
-        m.addItem(withTitle: "Quit Glide", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        // macOS supplies Quit on the Dock menu.
+        if !forDock { m.addItem(withTitle: "Quit Glide", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q") }
         return m
     }
 
@@ -425,6 +453,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func show(_ name: String) {
         popover.performClose(nil)
+        if !state.listening {
+            requestPanel?.orderOut(nil)
+            requestPanel = nil
+        }
         if let w = windows[name] {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -586,6 +618,6 @@ if argv.contains("--practice") || Bundle.main.bundleIdentifier == "org.mapleai.g
 } else {
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.setActivationPolicy(.accessory)
+    app.setActivationPolicy(.regular)
     withExtendedLifetime(delegate) { app.run() }
 }

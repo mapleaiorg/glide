@@ -50,6 +50,18 @@ struct PendingText: Equatable, ExpressibleByStringLiteral {
 
 /// History bookkeeping: brain events land on the record of their own run.
 enum TaskBook {
+    /// A lost session cannot report its final state. Freeze only its unfinished
+    /// rows so an old timer cannot masquerade as work in the current session.
+    static func settleInterrupted(_ tasks: inout [TaskRecord], keeping session: String? = nil, now: Date = Date()) {
+        let prefix = session.map { run(session: $0, task: "") }
+        for i in tasks.indices where tasks[i].state == "active" || tasks[i].state == "queued" {
+            if let prefix, tasks[i].run?.hasPrefix(prefix) == true { continue }
+            tasks[i].state = "stopped"
+            tasks[i].ended = tasks[i].ended ?? max(tasks[i].started, now)
+            tasks[i].notes.append("Session ended before Glide could confirm completion.")
+        }
+    }
+
     static func run(session: String?, task: String) -> String { "\(session ?? "")/\(task)" }
 
     /// Applies a task update; a task first seen gets a new record (fresh
@@ -757,7 +769,12 @@ final class AppState: ObservableObject {
         return "\(p.name) needs a key. Paste it in Settings > Models."
     }
 
-    var current: TaskRecord? { tasks.first { $0.state == "active" } }
+    var current: TaskRecord? {
+        // Preview windows can supply a transient record without a session.
+        // Persisted unfinished records have already been retired by load().
+        if brainSession == nil { return tasks.first { $0.state == "active" && $0.run == nil } }
+        return TaskBook.activeIndex(session: brainSession, in: tasks).map { tasks[$0] }
+    }
     var recent: [TaskRecord] { Array(tasks.filter { $0.state != "active" }.prefix(3)) }
 
     // MARK: - Session
@@ -1028,6 +1045,7 @@ final class AppState: ObservableObject {
             guard let self, let s, self.session === s else { return }
             self.status = .connected
             self.brainSession = created.session
+            TaskBook.settleInterrupted(&self.tasks, keeping: created.session)
             self.brainReportsVoiceLocal = created.voice_local
             self.brainReportsDecider = created.decider
             // An older brain reports its planner and checker but not `stt`:
@@ -1091,7 +1109,10 @@ final class AppState: ObservableObject {
         // The companion shows the brain's resting Listening only while the
         // mic is open; the stall stop (`checkMicrophoneAudio`) closes it too.
         s.microphoneOpen = { [weak self] in self.map { $0.listening || $0.live } ?? false }
-        s.events.task = { [weak self] t in self?.taskUpdated(t) }
+        s.events.task = { [weak self, weak s] t in
+            guard let self, let s, self.session === s else { return }
+            self.taskUpdated(t)
+        }
         s.events.commandDone = { [weak self] c, out in
             if c.line.hasPrefix("type ") { self?.insertFinished(ok: out.ok, dryRun: c.mode == InputMode.dryRun.rawValue) }
             self?.commandDone(c, out)
@@ -1624,6 +1645,9 @@ final class AppState: ObservableObject {
                 s.text += " in the background"
                 showAnswer("\(s.text). Use ⌘Tab to switch to it.", launchNotice: true)
                 overlay.model.set(state: .idle, text: s.text)
+            } else if out.ok, mode == .drive, out.observed["open"] == "app" {
+                if let app = out.observed["opened_app"] { s.text = "Opened \(app)" }
+                showAnswer(s.text, launchNotice: true)
             }
         }
         if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
@@ -1680,7 +1704,10 @@ enum HistoryStore {
     }
     static func load() -> [TaskRecord] {
         guard enabled, let d = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([TaskRecord].self, from: d)) ?? []
+        var rows = (try? JSONDecoder().decode([TaskRecord].self, from: d)) ?? []
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        TaskBook.settleInterrupted(&rows, now: modified ?? Date())
+        return rows
     }
     static func save(_ t: [TaskRecord], session: String?) {
         guard enabled else { return }

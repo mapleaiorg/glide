@@ -100,6 +100,7 @@ public final class BuddyModel: ObservableObject {
     @Published public var visible = true
     /// Pointer decoration is independent of Stop and human approval.
     @Published public var pointerEnabled = true
+    @Published public var compactPresented = false
     var drawsPointer: Bool {
         visible && pointerEnabled && (followPointer || flight != nil || previewing || holdUntil != nil
             || tracePath != nil || (state != .idle && state != .paused))

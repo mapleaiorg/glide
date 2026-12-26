@@ -3,6 +3,26 @@ import GlideCore
 import Testing
 @testable import GlideApp
 
+@Test func oldTimersAreRetiredOnceWithoutChangingCurrentWorkOrFinishedTasks() {
+    let now = Date()
+    let start = now.addingTimeInterval(-5)
+    let finished = TaskRecord(id: "3", run: "old/3", title: "Done", state: "done", started: start, ended: now, mode: "drive")
+    var tasks = [
+        TaskRecord(id: "1", run: "old/1", title: "Chrome", state: "active", started: start, mode: "background"),
+        TaskRecord(id: "2", title: "Legacy", state: "queued", started: start, mode: "guide"),
+        finished,
+        TaskRecord(id: "4", run: "new/1", title: "Current", state: "active", started: start, mode: "drive")
+    ]
+    TaskBook.settleInterrupted(&tasks, keeping: "new", now: now)
+    #expect(tasks.map(\.state) == ["stopped", "stopped", "done", "active"])
+    #expect(tasks[0].ended == now && tasks[1].ended == now)
+    #expect(tasks[2] == finished && tasks[3].ended == nil)
+    #expect(TaskBook.activeIndex(session: "new", in: tasks) == 3)
+    let once = tasks
+    TaskBook.settleInterrupted(&tasks, keeping: "new")
+    #expect(tasks == once)
+}
+
 private func step(_ id: String, _ line: String) -> Step {
     Step(id: id, line: line, text: line, status: .done)
 }

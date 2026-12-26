@@ -27,6 +27,8 @@ The same requests work as `/learn predict`, `/learn hint`, `/learn check` and `/
 
 ## Launch and stop on macOS
 
+Click the running Glide icon in the Dock to reopen the floating maple leaf and request bar. Type a request and press Return, or click the microphone and choose **Send voice**. The bar shows the task and a square Stop button while Glide works. Select **…** for modes, recent tasks and settings. Right-click the Dock icon for **Stop now**, **Turn Off Glide**, the practice demo and settings. Choose **Options → Keep in Dock** for a permanent shortcut.
+
 Select **Settings → Voice → Whisper Small** to keep dictation on the Mac. A local speech installation needs Python 3.12 or 3.13. Run `scripts/install.sh --brain` after installing a supported version. The installer keeps a developer environment with a different Python intact.
 
 **Demo** always previews. Choose a working agent or use **Switch from Demo to installed Ollama**. Select **Background** for a launch behind your windows, or enable **Drive** to bring the app forward. Once connected, hold the Talk shortcut shown in the menu and say “Open Chrome Browser”. Release to finish. Dry-run only shows the plan.

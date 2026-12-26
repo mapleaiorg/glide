@@ -139,7 +139,7 @@ struct OverlayRootView: View {
                         .position(x: tip.x - 3 + 14 + pose.shake, y: tip.y - 3 + 14)
                         .allowsHitTesting(false)
                 }
-                if let b = model.bubble {
+                if !model.compactPresented, let b = model.bubble {
                     let flip = center.x + 24 + 264 > area.maxX
                     let w: CGFloat = 264, h: CGFloat = 140
                     // Tail tip sits 16 pt from the body centre (bubble edge 24 pt).
@@ -250,7 +250,7 @@ struct PillContent: View {
                 ConfirmPill(summary: c.summary, remaining: c.remaining(at: time), total: c.total, hovering: c.hoverStart != nil,
                             onApprove: { model.answerConfirm(true, source: $0) }, onCancel: { model.answerConfirm(false) })
                     .onHover { model.hoverConfirm($0) }
-            } else if model.state != .idle && !model.labelText.isEmpty {
+            } else if !model.compactPresented && model.state != .idle && !model.labelText.isEmpty {
                 LabelPill(state: model.state, text: model.labelText, time: time, onSteer: model.onSteer,
                           onStop: { model.onStop?() })
             }

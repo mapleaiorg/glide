@@ -133,6 +133,10 @@ private func readinessState(_ p: InputReadiness.Permissions, mic: CountingMic = 
     #expect(s.answer?.contains("in the background") == true && s.answer?.contains("⌘Tab") == true)
     s.insertAnswer()
     #expect(s.answerNote == nil)
+    s.driveConsent = true
+    s.mode = .drive
+    s.commandDone(command, ExecOutcome(ok: true, via: "workspace", observed: ["open": "app", "opened_app": "Google Chrome"]))
+    #expect(s.answer == "Opened Google Chrome" && s.answerIsLaunchNotice)
     s.commandDone(command, ExecOutcome(ok: false, error: "open_not_found", via: "workspace"))
     #expect(s.answerIsProblem && !s.answerIsLaunchNotice)
     s.showAnswer("A normal answer")
