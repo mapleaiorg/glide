@@ -60,6 +60,19 @@ _POLITE = re.compile(r"^(?:please\s+|hey\s+glide[,\s]+|glide[,\s]+|can you\s+|co
 # For trailing words (also app, folder and key below), match only the last
 # separator and strip the rest. On a miss, \s+ retries at every space in a run.
 _PLEASE_SUFFIX = re.compile(r"\splease[.!]*$", re.I)
+# Match the entire dictation, before both recognizers. Never strip "for me"
+# from arbitrary app names, paths, URLs, literal typing or multi-step tasks.
+_BROWSER_LAUNCH = re.compile(
+    r"(?:open|launch|start)\s+(?:(?:the|my)\s+)?"
+    r"((?:(?:google\s+)?chrome|safari|firefox|edge)(?:\s+browser)?|microsoft\s+edge)"
+    r"(?:,?\s+for\s+me)?(?:,?\s+please)?[.!?]*",
+    re.I,
+)
+_CHROME_LAUNCH_ZH = re.compile(
+    r"(?:请\s*)?(?:(?:帮我|给我|为我)\s*)?(?:打开|启动)\s*(?:谷歌\s*浏览器|(?:google\s+)?chrome(?:\s*浏览器)?)"
+    r"[。！？.!?]*",
+    re.I,
+)
 _SCROLL = re.compile(
     r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
     re.I,
@@ -214,6 +227,11 @@ def match(
     request = _POLITE.sub("", text.strip())
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
+    if browser := _BROWSER_LAUNCH.fullmatch(request):
+        name = " ".join(browser[1].split())
+        return Intent("open", text="Microsoft Edge" if name.lower() == "edge" else name)
+    if _CHROME_LAUNCH_ZH.fullmatch(request):
+        return Intent("open", text="Google Chrome")
     if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
         rest = match_open[1]
         quoted = _quoted(rest)

@@ -28,6 +28,13 @@ from ws_test_server import APP_OWNER_TOKEN, owner_fields, socket_dir, ws_connect
     "text, kind, extra",
     [
         ("Open Chrome Browser.", "open", dict(text="Chrome Browser")),
+        ("Open Chrome browser for me.", "open", dict(text="Chrome browser")),
+        ("Glide, could you open the Google Chrome browser for me, please?", "open", dict(text="Google Chrome browser")),
+        ("Please launch Safari for me!", "open", dict(text="Safari")),
+        ("Start Firefox browser, for me.", "open", dict(text="Firefox browser")),
+        ("请帮我打开谷歌浏览器。", "open", dict(text="Google Chrome")),
+        ("打开 Chrome 浏览器", "open", dict(text="Google Chrome")),
+        ('type "open Chrome for me"', "type", dict(text="open Chrome for me")),
         ("scroll down", "scroll", dict(dy=360)),
         ("Scroll up 5", "scroll", dict(dy=-600)),
         ("scroll down by 2 notches", "scroll", dict(dy=240)),
@@ -93,6 +100,10 @@ def test_grammar_matches(text, kind, extra):
     [
         "find the cheapest flight to Lisbon",
         "open settings and turn on dark mode",
+        "open Chrome for me and go to the store",
+        "could you open Chrome browser for me if it is installed?",
+        "open Chrome for meeting notes",
+        "请帮我打开谷歌浏览器并搜索新闻",
         "open the file in Preview",
         "type a reply to Anna",
         "type thanks, see you then",
@@ -403,6 +414,25 @@ def test_done_check_scroll_down_text_to_posted_event_under_50_ms_no_network(monk
     assert net.calls == []
     assert statistics.median(to_command) < 50
     assert statistics.median(to_ack) < 50
+
+
+def test_polite_browser_launch_uses_the_gate_without_a_model(monkeypatch):
+    as_brain_host(monkeypatch, "macos")
+    net = NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("background", decider="fake") as (ws, s):
+            text = "Open Chrome browser for me."
+            await send(ws, "input.text.append", text=text)
+            assert (await until(ws, "computer.safety.finished"))["outcome"] == "allow"
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["line"] == 'open "Chrome browser"' and c["mode"] == "background"
+            await ack(ws, c)
+            await until(ws, "task.updated", title=text, state="done")
+            await asyncio.wait_for(s.job, 2)
+
+    asyncio.run(run())
+    assert net.calls == []
 
 
 def test_instant_runs_through_gate_and_mode(monkeypatch):
