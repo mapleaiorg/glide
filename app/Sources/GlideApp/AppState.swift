@@ -1107,7 +1107,7 @@ final class AppState: ObservableObject {
         status = .off
         brainNote = nil
         overlay.model.visible = false
-        if brainIsRunning() { stopOwnBrain() }
+        if brainIsRunning() { stopOwnBrain {} }
         shortcutsChanged?()
     }
 
@@ -1175,7 +1175,7 @@ final class AppState: ObservableObject {
             // A newer connect() owns the session now; this completion is stale.
             guard let self else { return }
             if self.poweredOff {
-                if self.brainIsRunning() { self.stopOwnBrain() }
+                if self.brainIsRunning() { self.stopOwnBrain {} }
                 return
             }
             guard self.connectionAttempt == attempt else { return }

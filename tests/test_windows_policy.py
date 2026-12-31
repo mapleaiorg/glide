@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from glide import platforms
+from glide import fence, platforms
 from glide.act import keys, windows
 from glide.act.events import HeldState, plan_events
 from glide.brain import prompt
@@ -20,7 +20,7 @@ from glide.safety import gate
 def windows_platform(monkeypatch):
     # A brain running on Windows with a client that names no platform: the
     # gate and the prompt fall back to the brain's own OS (platforms.py).
-    for module in (keys, platforms, backends):
+    for module in (keys, platforms, backends, fence):
         monkeypatch.setattr(module, "sys", SimpleNamespace(platform="win32"))
 
 
