@@ -1,4 +1,4 @@
-"""Glide's "Ask Glide to do something" field, right after Shift-Cmd-Space opened it: with --focus, give it
+"""Glide's "Ask Glide to help with a task" field, right after Shift-Cmd-Space opened it: with --focus, give it
 keyboard focus over AX when it does not have it, so the task agent_service.sh types next lands there.
 
 26 Dec, the gate's v0.3.1 run: its menu-bar popover opened with focus on one of its buttons, the space in the
@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 MARKER = Path("/etc/glide-e2e-vm")  # fixed on purpose, as in agent_service.sh
-PLACEHOLDER = "Ask Glide to do something"  # both versions' TextField title (PopoverView, CommandBoxFocus)
+PLACEHOLDER = "Ask Glide to help with a task"  # both versions' TextField title (PopoverView, CommandBoxFocus)
 FIELD_ROLES = ("AXTextField", "AXTextArea", "AXComboBox")
 
 

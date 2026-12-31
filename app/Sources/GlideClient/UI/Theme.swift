@@ -13,9 +13,12 @@ public enum Theme {
     }
 
     public enum Palette {
-        public static let canopy = dynamic(0xD42A40, 0xFF6265)
+        /// Maple and its two gradient stops. In light mode Maple is a shade
+        /// brighter than the brand's #D42A40: this is the narrow range where
+        /// a black button label on it and Maple words on white both reach 4.5:1.
+        public static let canopy = dynamic(0xDD2D43, 0xFF6265)
         public static let canopyHi = dynamic(0xFF854D, 0xFF9362)
-        public static let canopyDeep = dynamic(0xBF133E, 0xE02449)
+        public static let canopyDeep = dynamic(0xE02449, 0xE02449)
         public static let canopySoft = dynamic(0xD42A40, 0xFF6265, la: 0.12, da: 0.16)
         public static let sky = dynamic(0x5E9BFF, 0x7EAFFF)
         public static let hold = dynamic(0xF2A600, 0xFFBB2E)

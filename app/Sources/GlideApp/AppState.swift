@@ -504,7 +504,9 @@ final class AppState: ObservableObject {
             defaults.set(liveProvider, forKey: "liveProvider")
             guard liveProvider != oldValue else { return }
             if live { endLive(notify: true) }
-            brainSettingsChanged()  // the brain gets only the keys its models use
+            // The brain gets only the keys its models use: a restart is needed only when those change.
+            let keys = { BrainLaunch.brainKeyAccounts(provider: self.provider, liveProvider: LiveProviders.forApp($0)) }
+            if keys(liveProvider) != keys(oldValue) { brainSettingsChanged() }
         }
     }
     /// The most Live may cost in a day, in dollars; 0 is no limit.
@@ -1898,9 +1900,10 @@ final class AppState: ObservableObject {
     }
 
     func stop() {
+        let practiceQueued = demo == .running && !pendingText.isEmpty  // read first: discardCapture empties the queue
         discardCapture()
         session?.userStop()
-        if demo == .running && !pendingText.isEmpty {
+        if practiceQueued {
             // No task was sent, so no stopped task update will arrive.
             failPending("The dry run was canceled.")
             connectionAttempt = UUID()

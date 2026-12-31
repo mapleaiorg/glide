@@ -14,7 +14,10 @@ import Testing
 @MainActor
 @Suite(.serialized) struct CommandPanelFitTests {
     let tall = CGRect(x: 0, y: 0, width: 1920, height: 985)       // 1920x1080 with the Dock
-    let short = CGRect(x: -1512, y: 100, width: 1512, height: 640)  // a shorter display to the left
+    /// A shorter display to the left. Taller than upstream's 640: Glide's box
+    /// has a row for Stop, Turn Off and Quit and one for Ollama, and the idle
+    /// box must be well under the limit here for its shrinking to show.
+    let short = CGRect(x: -1512, y: 100, width: 1512, height: 760)
 
     func makeState(_ suite: String) throws -> (AppState, UserDefaults) {
         _ = NSApplication.shared

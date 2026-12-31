@@ -58,6 +58,7 @@ import Testing
         "ErrorEvent": { _ = try JSONDecoder().decode(ErrorEvent.self, from: $0) },
         "LiveState": { _ = try JSONDecoder().decode(LiveState.self, from: $0) },
         "LiveTranscript": { _ = try JSONDecoder().decode(LiveTranscript.self, from: $0) },
+        "LiveCost": { _ = try JSONDecoder().decode(LiveCost.self, from: $0) },
         "LiveActivity": { _ = try JSONDecoder().decode(LiveActivity.self, from: $0) },
         "AXQuery": { _ = try JSONDecoder().decode(AXQuery.self, from: $0) },
     ]

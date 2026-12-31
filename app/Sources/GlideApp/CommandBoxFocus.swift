@@ -9,15 +9,18 @@ import AppKit
 /// popover is shown), so the focus is set now and again once the app becomes
 /// active, for at most `wait` seconds.
 enum CommandBoxFocus {
-    static let placeholder = "Ask Glide to do something"
+    static let placeholder = "Ask Glide to help with a task"
+    /// The same field in Guide mode, where the user learns instead of asking.
+    static let learnPlaceholder = "What would you like to learn?"
 
     /// The ask field in `view`'s hierarchy: the editable text field with the
-    /// ask placeholder, else the first editable text field.
+    /// ask placeholder (either one), else the first editable text field.
     static func askField(in view: NSView) -> NSTextField? {
         var first: NSTextField?
         func walk(_ v: NSView) -> NSTextField? {
             if let f = v as? NSTextField, f.isEditable, !f.isHidden {
-                if f.placeholderString == placeholder || f.placeholderAttributedString?.string == placeholder { return f }
+                let words = [f.placeholderString, f.placeholderAttributedString?.string]
+                if words.contains(placeholder) || words.contains(learnPlaceholder) { return f }
                 if first == nil { first = f }
             }
             for s in v.subviews { if let f = walk(s) { return f } }

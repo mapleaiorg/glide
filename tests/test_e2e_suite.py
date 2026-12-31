@@ -1359,7 +1359,7 @@ def test_agent_service_focuses_the_ask_field_before_it_types():
     assert typing.index("in_vm ||") < hotkey < focus < typing.index("type_text.py") < typing.index("keystroke (item 1")
     assert typing.count("key code 49") == 1  # the box opens once, for both typing paths
     src = (helpers / "focus_ask.py").read_text()
-    assert 'PLACEHOLDER = "Ask Glide to do something"' in src and "if focus and not before" in src
+    assert 'PLACEHOLDER = "Ask Glide to help with a task"' in src and "if focus and not before" in src
     if VM_MARKER_PATH.exists():
         pytest.skip("this machine is the e2e VM")
     r = subprocess.run([sys.executable, str(helpers / "focus_ask.py"), "--focus"], capture_output=True, text=True)

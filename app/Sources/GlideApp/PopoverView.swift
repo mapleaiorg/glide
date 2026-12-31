@@ -352,7 +352,7 @@ struct PopoverView: View {
                     .buttonStyle(.borderedProminent).tint(P.canopy)
                     .keyboardShortcut(.defaultAction)
             } else {
-                TextField(state.mode == .guide ? "What would you like to learn?" : "Ask Glide to help with a task", text: $state.draft)
+                TextField(state.mode == .guide ? CommandBoxFocus.learnPlaceholder : CommandBoxFocus.placeholder, text: $state.draft)
                     .textFieldStyle(.plain)
                     .font(T.body)
                     .foregroundStyle(P.ink)
