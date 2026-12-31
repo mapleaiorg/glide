@@ -121,6 +121,11 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Per-app notes go into the planner prompt: a user who turned them off
         # keeps them off whatever a cloned repo says.
         "app_notes",
+        # Standing instructions reach the planner in every app: only the
+        # user's own config may write them.
+        "custom_instructions",
+        # A higher effort bills more reasoning tokens.
+        "openai_effort",
         # Sent as-is to OpenAI-compatible servers: on a paid endpoint a higher
         # effort bills more reasoning tokens, so a cloned repo may not raise it.
         "reasoning_effort",
@@ -186,7 +191,7 @@ DRIVE_MAX_TURNS = 10
 
 @dataclass
 class Config:
-    provider: str = "openrouter:anthropic/claude-haiku-5.5"  # model_picks.json best overall
+    provider: str = "openai:gpt-6-luna"  # model_picks.json best overall for OpenAI, and the lowest cost per task
     decider: str = "openai:gpt-6-luna"
     dry_run: bool = True
 
@@ -276,6 +281,11 @@ class Config:
     codex_bin: str = ""
     codex_effort: str = "low"  # reasoning effort per planner turn; "" = the model's default
 
+    # OpenAI (provider "openai:"): reasoning effort per planner turn, e.g.
+    # "low" for faster turns. "" = the model's default, which is what the
+    # planner benchmark measured (BENCHMARKS.md).
+    openai_effort: str = ""
+
     # Ollama: thinking is off by default so thinking models
     # answer with command lines fast. [ollama] think = true keeps it on for
     # every model; think = ["qwen3-vl:8b"] keeps it on for those models only.
@@ -294,6 +304,10 @@ class Config:
     # model only for the app they are written for. False: never sent. A
     # client can turn them off per session (session.create `app_notes: false`).
     app_notes: bool = True
+    # How the user likes things done, in every app ("Use Apple Mail for
+    # email"), one per line. Sent to the planner with each request, never
+    # written to the run log, and never a way past a confirmation.
+    custom_instructions: str = ""
 
     key_envs: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_KEY_ENVS.items()})
     base_urls: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BASE_URLS))

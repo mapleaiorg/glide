@@ -1,5 +1,16 @@
 # Maple Glide engineering ledger
 
+## OpenAI by default · 2026-12-31
+
+The default planner is now `openai:gpt-6-luna`, the benchmark's lowest cost
+per task with every safety check passed. The planner prompt was rewritten.
+New settings: `openai_effort` and `custom_instructions`. OpenAI models that
+reason get 2,000 extra output tokens, because their reasoning counts against
+the limit and could end a turn with no command. The Mac app gained a menu of
+OpenAI models. The gate for main is `make test-brain test-macos` on a Mac.
+Still open: the planner benchmark has not been rerun with the new prompt, and
+no live OpenAI request has been made with it.
+
 ## Live interruption and verification
 
 [Design and MiniSkydive review](docs/architecture/live-continuity.md) ·

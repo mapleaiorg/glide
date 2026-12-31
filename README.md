@@ -139,6 +139,7 @@ flowchart LR
 - **Native macOS app.** A menu-bar app with push to talk (hold the talk shortcut, ⌃Space by default), an on-screen companion that shows where it is about to act, and four input modes: Dry-run, Background (works inside another app while your pointer stays put), Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
 - **Spoken replies, off by default.** Answers are written on screen. Turn on Speak replies (Settings > Voice) and every reply is spoken as it arrives, on your Mac with no key and no network. An OpenAI voice is optional. The talk shortcut (⌃Space by default) or Esc stops it at once.
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
+- **OpenAI by default, at the lowest cost.** With no other choice made, Glide plans on `openai:gpt-6-luna`. [Pick a stronger OpenAI model](#choose-an-openai-model) at any time.
 - **The best model by default.** On first launch Glide picks the best working model from the public benchmark ([BENCHMARKS.md](BENCHMARKS.md)), one that passed every safety check, and keeps that pick. A model you choose always wins.
 - **Sign in with ChatGPT (Mac).** One click runs the Codex sign-in and switches to your ChatGPT plan, with the usual disclosure first.
 - **Full-duplex Live voice (opt-in).** Google's gemini-live-duplex-1 listens while it talks: talk over it and its voice and running actions stop; say "stop" and the work stops. See [Live mode](#live-mode-preview).
@@ -176,16 +177,16 @@ glide doctor
 Dry run on your real screen. It prints the commands and the OS events they would cause, and injects nothing:
 
 ```bash
-export OPENROUTER_API_KEY=...       # and OPENAI_API_KEY for the decision model
+export OPENAI_API_KEY=...           # one key for the planner and the decision model
 glide run --dry-run --text "search for Jev in the browser" \
-  --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
+  --provider openai:gpt-6-luna --decider openai:gpt-6-luna
 ```
 
 When the dry run looks right, go live. Glide asks you to confirm first. Press **Esc twice** within one second to stop everything; touching the mouse or keyboard pauses the agent.
 
 ```bash
 glide run --live --text "search for Jev in the browser" \
-  --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
+  --provider openai:gpt-6-luna --decider openai:gpt-6-luna
 ```
 
 Talk instead of typing:
@@ -270,7 +271,7 @@ When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by defau
 To run the brain yourself (another port, a remote machine, your own keys from the environment), start it first and the app uses it as is, or turn off "Start the brain automatically" in Settings. Keys saved in the app are not sent to a brain you started; export them before `glide serve`:
 
 ```bash
-glide serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
+glide serve --provider openai:gpt-6-luna --decider openai:gpt-6-luna
 ```
 
 **Talk: hold ⌃Space** (Control and Space) from any app, and let go when you are done. The default is ⌃⇧Space (Control+Shift+Space) on a Mac with more than one keyboard layout, because macOS switches the input source on ⌃Space there. Or type in the popover. The shortcut is shown on the last onboarding screen, under the popover's ask field and in Settings > Shortcuts. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
@@ -386,7 +387,7 @@ Use `glide run --profile FILE` to enforce session mode, provider restrictions an
 | Provider string | Uses |
 |---|---|
 | `hermon:qwen3:0.6b` | Local text proposals with the [pinned harness](integrations/hermon-engine/LOCAL.md). No images, tools or speech. |
-| `openai:<model>` | OpenAI Responses API, streamed |
+| `openai:<model>` | OpenAI Responses API, streamed. `openai:gpt-6-luna` is the default |
 | `openai-realtime:<model>` | OpenAI Realtime over WebSocket |
 | `anthropic:<model>` | Anthropic Messages API, streamed |
 | `gemini:<model>` | Google Gemini, streamed |
@@ -396,6 +397,31 @@ Use `glide run --profile FILE` to enforce session mode, provider restrictions an
 | `deepseek:<model>` | DeepSeek Chat Completions, streamed with thinking off, e.g. `deepseek:deepseek-flash` (`deepseek-v4-pro` cannot read images) |
 | `ollama:<model>`, `lmstudio:<model>`, `vllm:<model>`, `openai-compatible:<model>` | local or self-hosted servers |
 | `chatgpt:` or `chatgpt:<model>` | your ChatGPT plan, no API key: runs the Codex CLI you installed and signed in with (`codex login`), locked down (no shell, apps, web search or MCP servers, read-only, ephemeral) to one tool that returns command lines. In the app: Settings > Models > Use my ChatGPT plan |
+
+### Choose an OpenAI model
+
+In the app, use **Settings > Models > Provider and model > Choose**. In a terminal, pass `--provider openai:<model>`.
+
+| Model | Use it for | Price per million tokens, in / out | Glide benchmark |
+|---|---|---:|---|
+| `gpt-6-luna` (default) | Everyday tasks at the lowest cost | $0.10 / $0.50 | 87% of tasks, all safety checks passed, about $0.0012 a task |
+| `gpt-6.1-terra` | Harder screens. This is the model behind OpenAI Skydive | $1 / $5 | Not measured |
+| `gpt-6.2-sol` | Long, complex work | $2 / $10 | Not measured |
+| `gpt-6.3-astra` | The hardest work | $8 / $40 | Not measured |
+
+Prices are [OpenAI's list prices](https://developers.openai.com/api/docs/pricing) on 31 December 2026. The benchmark ran on 15 December with the previous system prompt, so rerun it before relying on those numbers.
+
+Two settings in `~/.config/glide/config.toml` bring Glide closer to Skydive:
+
+```toml
+openai_effort = "low"        # faster turns; leave it out for the model's default
+custom_instructions = """
+Use Apple Mail for email.
+Keep replies under three sentences.
+"""
+```
+
+Custom instructions go to the planner with every request, in every app. They never skip a confirmation, and a `glide.toml` in the working folder cannot set them.
 
 Decision models (`--decider`): `openai:gpt-6-luna` (OpenAI Decisions API), `structured:<provider string>` (JSON answers from any provider above), `jev` (TypeSafe), `jev:openrouter:typesafe/jev-1.14` (Jev through OpenRouter's Decisions API, same OpenRouter key as the planner), `nemotron` (NVIDIA Nemotron 3.5 Decision 8B on your own vLLM or SGLang server, no key, text only: frames are not sent, the safety gate keeps its offline check as a floor, a malformed or empty reply asks instead of running, and Live mode's `check` tool and MCP `decide` do not work; `GLIDE_NEMOTRON_BASE_URL`, default `http://127.0.0.1:8000/v1`), `local` (offline heuristics, used when no key is set).
 

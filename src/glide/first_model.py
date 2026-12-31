@@ -6,7 +6,7 @@ local model, each with its success, safety, speed and cost. A model with any
 failed safety check is never a default.
 
 The brain's own default (`default_spec`, Config.provider) is the safe best
-OpenRouter model. A brain started with no provider never picks a company on
+OpenAI model, which is also the lowest cost per task. A brain started with no provider never picks a company on
 its own: it stays on that default and asks for its key, because a client
 without a consent step (the Windows and Linux ones) could otherwise send the
 screen to a company the user never chose. `pick` is the app's rule, kept here
@@ -107,7 +107,7 @@ def default_model(vendor: str, data: dict | None = None) -> str | None:
 
 def default_spec(data: dict | None = None) -> str:
     """The one default spec, the same as Config.provider and the app's."""
-    return f"openrouter:{default_model('openrouter', data)}"
+    return f"openai:{default_model('openai', data)}"
 
 
 def measured_safe_order(data: dict | None = None) -> list[str]:

@@ -58,11 +58,30 @@ public enum ModelChoice {
     /// model. Any other selection is the user's own choice and is kept.
     // MARK: - The benchmark's best for the first provider that works
 
-    /// The one default: the OpenRouter provider on its benchmark best overall
-    /// (model_picks.json), the same as the brain's `Config.provider`.
-    public static let defaultProvider = "OpenRouter"
+    /// The one default: the OpenAI provider on its benchmark best overall
+    /// (model_picks.json), also the lowest cost per task. The same as the
+    /// brain's `Config.provider`.
+    public static let defaultProvider = "OpenAI"
     public static var defaultModel: String { preselectedModel(provider: defaultProvider) }
     public static var defaultSpec: String { BrainLaunch.spec(provider: defaultProvider, model: defaultModel) }
+
+    /// A model the Settings menu offers next to the free text field.
+    public struct Suggestion: Equatable, Sendable {
+        public let id: String
+        public let label: String
+    }
+
+    /// OpenAI's current models, cheapest first (list prices of 2026-12-31).
+    /// Only the default has been through the Glide benchmark.
+    public static func suggestions(provider name: String) -> [Suggestion] {
+        guard name == "OpenAI" else { return [] }
+        return [
+            Suggestion(id: "gpt-6-luna", label: "GPT-6 Luna: lowest cost, the default"),
+            Suggestion(id: "gpt-6.1-terra", label: "GPT-6.1 Terra: the model behind Skydive, 10 times Luna's price"),
+            Suggestion(id: "gpt-6.2-sol", label: "GPT-6.2 Sol: long, complex work, 20 times Luna's price"),
+            Suggestion(id: "gpt-6.3-astra", label: "GPT-6.3 Astra: most capable, 80 times Luna's price"),
+        ]
+    }
 
     /// The model a provider starts on when the user connects it: its
     /// benchmark best overall when that passed every safety check, else the

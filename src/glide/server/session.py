@@ -1033,6 +1033,7 @@ class Session:
                 app_response_timeout_s=cfg.app_response_timeout_s,
                 coordinate_space=cfg.coordinate_space,
                 language=cfg.stt_language,
+                custom_instructions=cfg.custom_instructions,
                 guide=guide,
                 platform=self.platform,
                 app_client=not self.local,

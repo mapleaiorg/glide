@@ -198,6 +198,8 @@ class BrainConfig:
     # The user's spoken language (ISO 639-1, "" = not set): a hint in the
     # planner prompt. Command words stay English whatever it is.
     language: str = ""
+    # The user's standing instructions for every app (Config.custom_instructions).
+    custom_instructions: str = ""
     # Guide mode: the teaching prompt, and every line outside GUIDE_VERBS is
     # refused here before the safety gate or the client sees it. A turn that
     # does not ask to inspect ends the run: the user acts next.
@@ -1820,11 +1822,17 @@ class Brain:
             elements_truncated=bool(table and table.truncated),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
+            instructions=self.cfg.custom_instructions,
         )
         context = build_context(**parts)
-        # Private hints (the user's memory) and per-app notes reach the model but never the run log.
+        # Private hints (the user's memory), per-app notes and standing instructions reach the model but never the run log.
         logged = build_context(
-            **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
+            **{
+                **parts,
+                "hints": [h for h in self.hints if h not in self.private_hints],
+                "app_notes": None,
+                "instructions": "",
+            }
         )
         self.feedback = []
         images = list(frames) + self.extra_images

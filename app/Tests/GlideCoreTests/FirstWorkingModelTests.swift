@@ -28,6 +28,14 @@ import Testing
                 "the static default matches the pick, so a missing file changes nothing")
     }
 
+    @Test func openAIsLowestCostModelIsTheDefaultAndTheMenuStartsWithIt() {
+        #expect(ModelChoice.defaultSpec == "openai:gpt-6-luna")
+        let offered = ModelChoice.suggestions(provider: "OpenAI").map(\.id)
+        #expect(offered.first == ModelChoice.defaultModel)
+        #expect(Set(offered).count == offered.count)
+        #expect(ModelChoice.suggestions(provider: "Local").isEmpty)
+    }
+
     @Test func aModelThatFailedASafetyCheckIsNeverADefault() {
         #expect(picks.unsafe("google/gemini-3.1-flash-lite"), "67% safety in the benchmark")
         #expect(picks.unsafe("gemini-3.1-flash-lite"), "the same model through Gemini's own API")

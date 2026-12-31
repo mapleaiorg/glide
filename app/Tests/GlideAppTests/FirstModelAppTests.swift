@@ -80,7 +80,7 @@ private func freshState(suite: String = "org.mapleai.glide.app.first-model-tests
     s.pickFirstModel { finished = true }
     #expect(finished)
     #expect(s.provider == "OpenRouter")
-    #expect(s.providerSpec == ModelChoice.defaultSpec)
+    #expect(s.providerSpec == "openrouter:anthropic/claude-haiku-5.5")
     #expect(!s.disclosureAccepted, "OpenRouter was never shown in the disclosure")
     var disclosures = 0
     s.showDisclosure = { disclosures += 1 }
@@ -118,7 +118,7 @@ private func freshState(suite: String = "org.mapleai.glide.app.first-model-tests
     let s = AppState(store: store)
     #expect(s.provider == "OpenAI")
     #expect(s.consent.covers(["OpenAI"]))
-    let openRouter = Disclosure.recipients(provider: "OpenRouter", model: ModelChoice.defaultModel, liveProvider: nil, openAIKey: false)
+    let openRouter = Disclosure.recipients(provider: "OpenRouter", model: "anthropic/claude-haiku-5.5", liveProvider: nil, openAIKey: false)
     #expect(!s.consent.covers(openRouter), "OpenRouter was never shown to this user")
 }
 

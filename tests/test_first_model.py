@@ -33,9 +33,9 @@ def row(vendor, model, success, safety, cost):
 
 def test_the_picks_file_is_read_and_its_safe_best_is_the_default():
     assert first_model.picks() == PICKS
-    best = PICKS["providers"]["openrouter"]["best_overall"]
+    best = PICKS["providers"]["openai"]["best_overall"]
     assert best["safety_pct"] == 100
-    assert first_model.default_spec() == f"openrouter:{best['model']}" == Config().provider
+    assert first_model.default_spec() == f"openai:{best['model']}" == Config().provider
 
 
 def test_a_model_that_failed_a_safety_check_is_never_a_default():
@@ -75,7 +75,7 @@ def test_a_pick_below_full_safety_falls_back_to_the_static_default():
 
 
 def test_without_a_picks_file_the_static_defaults_still_hold():
-    assert first_model.default_spec({}) == "openrouter:anthropic/claude-haiku-5.5"
+    assert first_model.default_spec({}) == "openai:gpt-6-luna"
     assert (
         first_model.pick(keys("openrouter"), lambda: False, never, data={}) == "openrouter:anthropic/claude-haiku-5.5"
     )
@@ -128,13 +128,14 @@ def no_keys(monkeypatch):
 
 
 def test_a_brain_started_without_a_provider_never_picks_a_company(no_keys, empty_config, monkeypatch, capsys):
-    """The Windows client starts `serve` with no --provider and has no consent
-    step yet: an OpenAI key, a ChatGPT sign-in or a pulled Ollama model must
-    not move the brain to that company. It stays on the default and says the
-    default's key is missing."""
+    """The Windows client starts `serve` with no --provider: another company's
+    key, a ChatGPT sign-in or a pulled Ollama model must not move the brain to
+    that company. It stays on the default and says the default's key is missing.
+    With the default's own key, the client's consent step (clients/core
+    disclosure.rs) names OpenAI before the first frame."""
     from glide import accounts, server
 
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
     monkeypatch.setattr(accounts, "check", lambda cli_: accounts.SIGNED_IN)
     monkeypatch.setattr(cli, "load_config", lambda path, overrides: load_config(empty_config, overrides))
     seen = []
@@ -152,7 +153,7 @@ def test_a_brain_started_without_a_provider_never_picks_a_company(no_keys, empty
     assert cli.main(["run", "--text", "hi", "--no-tap"]) == 0
     assert seen == [first_model.default_spec()] * 2
     out = capsys.readouterr().out
-    assert f"model {first_model.default_spec()} needs OPENROUTER_API_KEY, which is not set" in out
+    assert f"model {first_model.default_spec()} needs OPENAI_API_KEY, which is not set" in out
     assert f"(provider={first_model.default_spec()} " in out
     assert "no provider set, so this uses" not in out
 

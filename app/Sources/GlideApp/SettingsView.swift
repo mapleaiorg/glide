@@ -179,6 +179,17 @@ struct SettingsView: View {
                     }.labelsHidden().frame(width: 110)
                     TextField("", text: $state.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
                         .onSubmit { state.brainSettingsChanged() }
+                    let suggestions = ModelChoice.suggestions(provider: state.provider)
+                    if !suggestions.isEmpty {
+                        Menu("Choose") {
+                            ForEach(suggestions, id: \.id) { s in
+                                Button(s.label) {
+                                    state.model = s.id
+                                    state.brainSettingsChanged()
+                                }
+                            }
+                        }.fixedSize()
+                    }
                 }
             }
             ModelPicksNote(provider: state.provider, model: state.model)

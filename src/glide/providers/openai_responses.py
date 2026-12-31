@@ -3,12 +3,23 @@
 import base64
 import json
 import os
+import re
 from dataclasses import asdict
 
 import httpx
 
 from ._http import _safe_error_text
 from .base import Frame, Message, ProviderError, StreamTiming, parse_retry_after
+
+
+# These models reason before they write, and the API counts that against
+# max_output_tokens. Without extra room a turn can end with no command at all.
+_REASONS = re.compile(r"^(gpt-([5-9]|\d\d)|o\d)")
+REASONING_ROOM = 2000
+
+
+def output_limit(model: str, max_tokens: int) -> int:
+    return max_tokens + (REASONING_ROOM if _REASONS.match(model) else 0)
 
 
 def image_part(frame: Frame):
@@ -31,11 +42,12 @@ class OpenAIResponses:
     supports_images = True
     supports_audio_in = False
 
-    def __init__(self, model="gpt-6-luna", *, api_key=None, base_url="https://api.openai.com/v1"):
+    def __init__(self, model="gpt-6-luna", *, api_key=None, base_url="https://api.openai.com/v1", effort=""):
         self.model = model
         self.name = f"openai:{model}"
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
+        self.effort = effort  # "" = not sent: the model's default
 
     async def stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800):
         self.timing = StreamTiming()
@@ -44,8 +56,10 @@ class OpenAIResponses:
             "input": inputs(messages, images),
             "stream": True,
             "store": False,
-            "max_output_tokens": max_tokens,
+            "max_output_tokens": output_limit(self.model, max_tokens),
         }
+        if self.effort:
+            body["reasoning"] = {"effort": self.effort}
         if tools:
             body["tools"] = [{"type": "function", **asdict(t)} for t in tools]
         key = self.api_key or os.environ.get("OPENAI_API_KEY")
@@ -122,4 +136,5 @@ def create(model, config):
         model,
         api_key=config.api_key("openai"),
         base_url=config.base_url("openai") or "https://api.openai.com/v1",
+        effort=getattr(config, "openai_effort", ""),
     )
