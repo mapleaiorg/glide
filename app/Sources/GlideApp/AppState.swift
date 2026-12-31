@@ -254,6 +254,13 @@ final class AppState: ObservableObject {
             captureChanged(oldValue != hidePasswordManagers)
         }
     }
+    /// Settings > Privacy: apps Glide never captures, reads or acts on.
+    @Published var fencedApps: [String] {
+        didSet {
+            defaults.set(fencedApps, forKey: "fencedApps")
+            captureChanged(oldValue != fencedApps)
+        }
+    }
     /// Drawings (Settings > General): the model may draw on screen, sees its
     /// own drawings in the frames (on by default, so it can check them), and
     /// the companion moves at this speed.
@@ -492,7 +499,24 @@ final class AppState: ObservableObject {
             brainSettingsChanged()
         }
     }
-    @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
+    @Published var liveProvider: String {
+        didSet {
+            defaults.set(liveProvider, forKey: "liveProvider")
+            guard liveProvider != oldValue else { return }
+            if live { endLive(notify: true) }
+            brainSettingsChanged()  // the brain gets only the keys its models use
+        }
+    }
+    /// The most Live may cost in a day, in dollars; 0 is no limit.
+    @Published var liveDailyLimit: Double {
+        didSet {
+            defaults.set(liveDailyLimit, forKey: "liveDailyLimit")
+            guard liveDailyLimit != oldValue else { return }
+            brainSettingsChanged()
+        }
+    }
+    /// What Live has cost, from the brain, while it is on.
+    @Published var liveCost: LiveCost?
     /// One line about the brain: who runs it, or what went wrong, in plain words.
     @Published var brainNote: String?
     /// "Use my ChatGPT plan": is the user's Codex CLI there and signed in (category only).
@@ -667,7 +691,11 @@ final class AppState: ObservableObject {
         privateApp = d.string(forKey: "privateApp") ?? ""
         consent = Disclosure.Consent()
         speechModel = LocalSpeechModel.named(d.string(forKey: "speechModel"))?.id ?? ""
-        liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
+        liveProvider = d.string(forKey: "liveProvider").map { LiveProviders.forApp($0) }
+            ?? LiveProviders.firstWorking(keySaved: { AppState.keyPresence.has($0) })
+        let savedLimit = d.object(forKey: "liveDailyLimit") as? Double ?? 1
+        liveDailyLimit = LiveProviders.dailyLimits.contains(savedLimit) ? savedLimit : 1
+        fencedApps = Fence.clean(d.stringArray(forKey: "fencedApps") ?? Fence.defaults)
         autoStartBrain = d.object(forKey: "autoStartBrain") as? Bool ?? true
         updateDaily = d.bool(forKey: "updateDailyCheck")  // off unless turned on
         voiceLocal = d.bool(forKey: "voiceLocal")
@@ -847,10 +875,11 @@ final class AppState: ObservableObject {
     }
 
     /// Apps Private mode can share: running apps with a Dock icon, not Glide.
-    static func shareableApps() -> [String] {
+    static func shareableApps(fence: Fence = Fence([])) -> [String] {
         let own = ProcessInfo.processInfo.processIdentifier
         let names = NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && $0.processIdentifier != own }
+            .filter { !fence.blocks(bundleID: $0.bundleIdentifier, name: $0.localizedName) }
             .compactMap(\.localizedName)
         return Array(Set(names)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
@@ -1183,6 +1212,7 @@ final class AppState: ObservableObject {
     lazy var ensureBrain: (String, @escaping (BrainProcess.Outcome) -> Void) -> Void = { [unowned self] url, done in
         let accounts = self.brainAccounts
         let read = self.brainKeys
+        self.brain.baseEnvironment[BrainLaunch.liveLimitEnv] = String(self.liveDailyLimit)
         self.brain.ensure(brainURL: url, providerSpec: self.brainProviderSpec, arguments: self.brainArguments,
                           keys: { read(accounts) }, done: done)
     }
@@ -1355,6 +1385,7 @@ final class AppState: ObservableObject {
         cfg.pointerTolerance = pointerTolerance
         cfg.capture.includeOwnWindows = letModelSeeGlide
         cfg.capture.hidePasswordManagers = hidePasswordManagers
+        cfg.capture.fence = Fence(fencedApps)
         cfg.drawingsVisible = drawingsVisible
         cfg.speakLive = liveVoice
         if Glide.voiceOutput {
@@ -1506,6 +1537,10 @@ final class AppState: ObservableObject {
                     self.overlay.model.showError(short)
                 }
             }
+        }
+        s.events.liveCost = { [weak self, weak s] c in
+            guard let self, let s, self.session === s, self.live else { return }
+            self.liveCost = c
         }
         s.events.say = { [weak self] text in
             self?.demoSaid = text
@@ -2039,6 +2074,7 @@ final class AppState: ObservableObject {
         guard live else { return }
         live = false
         liveDetail = nil
+        liveCost = nil
         mic.stop()
         endAudioCapture()
         if notify { session?.stopLive() }

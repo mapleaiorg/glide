@@ -228,13 +228,16 @@ glide notes remove Mail                                             # or: glide 
 
 ## Live mode (preview)
 
-Live mode keeps one realtime multimodal model connected: it hears you continuously, sees the screen as it changes (about one frame per second while you talk, fewer when idle) and acts through tool calls while you are still speaking. It is separate from the `--live` flag, which only turns off dry-run.
+Live mode keeps a voice model connected: it hears you while it talks, answers you, and hands the work to the model you picked for tasks. The default is OpenAI's GPT-Live 1.2, which gets your voice and no screen. The Gemini Live and GPT Realtime models also see the screen as it changes (about one frame per second while you talk, fewer when idle) and act through their own tool calls. It is separate from the `--live` flag, which only turns off dry-run.
 
 - **Tools.** `act` runs command lines, `find` resolves a described target from the target app's accessibility tree first and falls back to a grounding model, `check` asks the decision model whether something is done, `say` shows text in the speech bubble, and `task` hands longer multi-step work to the regular planner.
 - **Missed audio.** Live warns you if it drops microphone audio because the connection can't keep up. Check what ran before repeating a request. `glide bench live` records the number of dropped chunks in the run notes.
+- **Starts while you talk (GPT-Live).** When you finish a clause such as "open Notes" and go on talking, Glide starts it. Only opening an app and scrolling start early, never anything that would need your OK. A correction, a question or an "if" stops the head start.
+- **Cost.** GPT-Live 1.2 is $0.05 a minute of audio, and Live turns itself off at $1 a day (`live_daily_cap_usd`, 0 for no limit; in the app Settings > Voice). After a minute of quiet it disconnects and opens again when you speak. The cost of the session and the day shows under the Live switch. The task model is billed apart from this.
+- **Other sound.** On macOS 14.2 or later Glide knows when another app is playing sound. A request heard over it, such as a voice in a video or a call, needs your click before anything runs.
 - **Same safety.** Every action goes through the same gate as the rest of Glide: confirmation for sends, deletes, payments and credentials, the Dry-run, Background and Drive modes, and Esc twice. Raw coordinates are only accepted near something `find` returned.
-- **Privacy.** Live streams your voice and the whole screen to the Live model while it is on. In Private mode only the app you pick is captured and read: accessibility lookups read that app only and anything outside its windows is masked out of the frames. Password field values are never read in either mode.
-- **Providers.** `live_provider` in `glide.toml`: `gemini-live:<model>` (default) or `openai-realtime:<model>`. `qwen:<model>` (Qwen Omni realtime) is experimental and untested: the CLI can use it, the app never offers it. `fake:fixture` runs offline for tests.
+- **Privacy.** Live streams your voice to the Live model while it is on, and with a Gemini Live or GPT Realtime model the whole screen too. In Private mode only the app you pick is captured and read: accessibility lookups read that app only and anything outside its windows is masked out of the frames. Password field values are never read in either mode.
+- **Providers.** `live_provider` in `glide.toml`, or Settings > Voice in the app: `gpt-live:<model>` (default), `openai-realtime:<model>`, `gemini-live:<model>` or `gemini-duplex:<model>`. `qwen:<model>` (Qwen Omni realtime) is experimental and untested: the CLI can use it, the app never offers it. `fake:fixture` runs offline for tests.
 
 Turn it on with **Live** in the app's popover, or headless with `app/build/glide-client connect --target-app FixtureApp --mode background --live`. The headless client sends no microphone audio: Live sees the screen but does not hear you, so it is for tests and benchmarks, and its optional overlay never shows Listening. To talk to Live, use the app. `glide bench live` compares Live mode with the planner loop on `FixtureApp`. It reports the runs, success rate, and median and p95 latencies. For the first action it also splits the time into capture to model response, model response to input posted, and posted to result back. Add `--clients headless,overlay` to run the same requests with the companion overlay the app shows. Every run, failures included, goes to `results.json`.
 
@@ -242,7 +245,7 @@ If you interrupt Glide while it is locating a target, the old lookup loses permi
 
 Run `glide bench arena -n 100` to [test interruptions and screen changes offline](docs/architecture/live-continuity.md). It uses a simulated screen and requires no microphone, provider key or desktop permissions.
 
-Live mode is a preview. Results with real models are still being measured, and the OpenAI Realtime backend has not been run against the live API yet.
+Live mode is a preview. GPT-Live has been tested against a local server that follows OpenAI's published protocol, not yet against the live service, and neither has the OpenAI Realtime backend. Results with real models are still being measured.
 
 ## The macOS app
 
@@ -391,6 +394,7 @@ Use `glide run --profile FILE` to enforce session mode, provider restrictions an
 |---|---|
 | `hermon:qwen3:0.6b` | Local text proposals with the [pinned harness](integrations/hermon-engine/LOCAL.md). No images, tools or speech. |
 | `openai:<model>` | OpenAI Responses API, streamed. `openai:gpt-6-luna` is the default |
+| `gpt-live:<model>` | OpenAI GPT-Live over WebSocket, voice only. `gpt-live:gpt-live-1.2` is the default for Live |
 | `openai-realtime:<model>` | OpenAI Realtime over WebSocket |
 | `anthropic:<model>` | Anthropic Messages API, streamed |
 | `gemini:<model>` | Google Gemini, streamed |
@@ -508,7 +512,7 @@ The Windows and Linux previews do the same in the terminal. A run with `--text` 
 | Who gets it | What | How often |
 |---|---|---|
 | Your model (OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
-| Live model (Google by default, or OpenAI) | Voice and screen | While Live is on: about 1 frame a second while you talk |
+| Live model (OpenAI by default, or Google) | Voice; with Gemini Live or GPT Realtime also the screen | While Live is on: audio as you talk, and for those models about 1 frame a second |
 | DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
 | OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
 
@@ -524,6 +528,7 @@ Glide acts for you and stays out of your way, and you can always stop it:
 - **Mandatory safety prompts.** Sending, deleting, purchases, payments, credentials, quitting and closing require confirmation when identified. Unattended clients decline prompts. Neither `--no-confirm` nor an old app preference can approve them.
 - **Esc twice stops everything.** Press it twice within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
 - **Your input wins.** In the CLI and in the app's Drive and Dry-run modes, moving the mouse or typing stops the agent. In Background mode you keep working in other apps while it acts, and Esc twice still stops it. With a gamepad, head pointer or other assistive pointer, set Settings > Safety > Pointer tolerance to Assistive: pointer drift no longer counts as taking over, while a deliberate move, a click or a key still does.
+- **The fence.** Name the apps Glide must never touch in Settings > Privacy, or `fenced_apps` in the config. It refuses to open them, never clicks or types in them, and in the Mac app their windows are black in every frame and their text is never read. Password managers are on the list from the start, and Glide itself can never be taken off it. A menu bar icon or a browser extension of a fenced app is not covered.
 - **Passwords stay out.** Password and secure field values are never read or sent. The Mac app and the Windows and Linux X11 clients black out the visible part of password manager desktop apps (1Password, Bitwarden, KeePassXC, Dashlane, LastPass, Proton Pass, Keychain Access and the system password windows) in the frames they send, unless you turn that off. Browser extension popups and Linux Wayland are not covered.
 - **Typed text is not logged.** What Glide types (a password, a card number, a reply) stays in memory for the running task; every log and history file keeps only its length and a kind, such as `[typed 12 chars: password]`.
 - **No telemetry.** Timing logs stay on your machine under `runs/`. Frames go only to the model providers you choose; use a local model if that is not acceptable.

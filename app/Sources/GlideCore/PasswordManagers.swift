@@ -86,8 +86,10 @@ public enum PasswordManagers {
     /// `bundleOf` names a window owner's bundle id. In Private mode
     /// `capturedPID` is the bound process: only its own windows cover its
     /// vaults in the frame, since other apps' windows are not captured.
+    /// `fence`: the windows of these apps count too. `passwordManagers`
+    /// false: only those.
     public static func rects(_ windows: [[String: Any]], me: pid_t = ProcessInfo.processInfo.processIdentifier,
-                             capturedPID: pid_t? = nil,
+                             capturedPID: pid_t? = nil, fence: Fence? = nil, passwordManagers: Bool = true,
                              bundleOf: (pid_t) -> String?) -> [CGRect] {
         var out: [CGRect] = [], above: [CGRect] = [], aboveTarget: [CGRect] = []
         for w in windows {
@@ -96,8 +98,9 @@ public enum PasswordManagers {
                   let b = w[kCGWindowBounds as String] as? NSDictionary,
                   let r = CGRect(dictionaryRepresentation: b as CFDictionary), r.width > 0, r.height > 0
             else { continue }
-            if matches(bundleID: bundleOf(pid), appName: w[kCGWindowOwnerName as String] as? String,
-                       title: w[kCGWindowName as String] as? String) {
+            let bundle = bundleOf(pid), owner = w[kCGWindowOwnerName as String] as? String
+            if passwordManagers && matches(bundleID: bundle, appName: owner, title: w[kCGWindowName as String] as? String)
+                || pid != me && fence?.blocks(bundleID: bundle, name: owner) == true {
                 out += visibleParts(r, above: capturedPID == pid ? aboveTarget : above)
             }
             let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1

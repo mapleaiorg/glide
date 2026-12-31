@@ -123,6 +123,7 @@ BOOL_ENVS = [
     ("GLIDE_DEXTER_ALLOW_CLEARTEXT", "dexter_allow_cleartext", False),
     ("GLIDE_LOG_SESSIONS", "log_sessions", False),
     ("GLIDE_APP_NOTES", "app_notes", True),
+    ("GLIDE_OPENAI_FAST", "openai_fast", False),
 ]
 TRUE_SPELLINGS = ["1", "true", "yes", "on", "TRUE", "Yes", "oN", " 1 ", "\ttrue\n", "  YES", "on\n"]
 FALSE_SPELLINGS = ["0", "false", "no", "off", "FALSE", "No", "oFF", " 0 ", "\tfalse\n", "  NO", " False"]

@@ -53,12 +53,14 @@ class OpenAIResponses:
         base_url="https://api.openai.com/v1",
         cache_key=None,
         effort="",
+        fast=False,
     ):
         self.model = model
         self.name = f"openai:{model}"
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.effort = effort  # "" = not sent: the model's default
+        self.fast = fast  # Fast mode: quicker, twice the price
         self.prompt_cache_key = prompt_cache_key(cache_key)
 
     def set_cache_key(self, seed: str | None) -> None:
@@ -76,6 +78,8 @@ class OpenAIResponses:
         }
         if self.effort:
             body["reasoning"] = {"effort": self.effort}
+        if self.fast:
+            body["service_tier"] = "fast"
         planner = has_planner_tools(tools)
         if tools:
             body["tools"] = [{"type": "function", **asdict(t)} for t in tools]
@@ -220,4 +224,5 @@ def create(model, config):
         api_key=config.api_key("openai"),
         base_url=config.base_url("openai") or "https://api.openai.com/v1",
         effort=getattr(config, "openai_effort", ""),
+        fast=getattr(config, "openai_fast", False),
     )

@@ -422,6 +422,9 @@ struct PopoverView: View {
                 } else {
                     Text(state.live ? (state.liveDetail ?? "Listening and watching") : "Talk while it watches and acts")
                         .font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
+                    if state.live, let cost = state.liveCost {
+                        Text(cost.line).font(T.caption).foregroundStyle(P.ink2).lineLimit(1)
+                    }
                 }
             }
             Spacer()

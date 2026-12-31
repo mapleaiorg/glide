@@ -267,7 +267,7 @@ struct SettingsView: View {
                 if state.captureMode == .app {
                     Picker("App to share", selection: $state.privateApp) {
                         Text("Pick an app").tag("")
-                        ForEach(Self.appChoices(state.privateApp), id: \.self) { Text($0).tag($0) }
+                        ForEach(Self.appChoices(state.privateApp, fence: Fence(state.fencedApps)), id: \.self) { Text($0).tag($0) }
                     }
                 }
                 Text(state.sendingText + ".").font(T.callout).foregroundStyle(P.ink2)
@@ -291,6 +291,7 @@ struct SettingsView: View {
                 Text("On: the visible part of 1Password, Bitwarden, KeePassXC, KeePassium, Strongbox, MacPass, Dashlane, LastPass, Proton Pass, Keychain Access, Passwords and password prompt windows is black in every frame. Browser extension popups are not covered.")
                     .font(T.callout).foregroundStyle(P.ink2)
             }
+            FencedAppsSection(state: state)
             memorySection
             appNotesSection
             Section(header: FormHeader("Permissions")) {
@@ -321,8 +322,8 @@ struct SettingsView: View {
     }
 
     /// Running apps for the Private mode picker, keeping the saved one listed.
-    static func appChoices(_ saved: String) -> [String] {
-        var apps = AppState.shareableApps()
+    static func appChoices(_ saved: String, fence: Fence = Fence([])) -> [String] {
+        var apps = AppState.shareableApps(fence: fence)
         if !saved.isEmpty, !apps.contains(saved) { apps.insert(saved, at: 0) }
         return apps
     }
@@ -410,10 +411,29 @@ struct SettingsView: View {
                     .font(T.callout).foregroundStyle(P.ink2)
             }
             SpeechRecognitionSection(state: state)
+            liveSection
             // Only chooses an output voice: hidden while Glide does not speak back.
             if Glide.voiceOutput { spokenReplies }
         }
         .onAppear { microphoneList = state.microphones.inputDevices() }
+    }
+
+    var liveSection: some View {
+        Section(header: FormHeader("Live")) {
+            Picker("Model", selection: $state.liveProvider) {
+                ForEach(LiveProviders.choices, id: \.spec) { Text($0.name).tag($0.spec) }
+                if !LiveProviders.choices.contains(where: { $0.spec == state.liveProvider }) {
+                    Text(state.liveProvider).tag(state.liveProvider)
+                }
+            }
+            Picker("Limit a day", selection: $state.liveDailyLimit) {
+                ForEach(LiveProviders.dailyLimits, id: \.self) {
+                    Text($0 > 0 ? String(format: "$%.2f", $0) : "No limit").tag($0)
+                }
+            }
+            Text("Live talks with you while it works. GPT-Live hears only your voice, the other models also see your screen, and the model you picked for tasks does the work. At the limit Live turns itself off until tomorrow; the cost shows under the Live switch. Work by the task model is billed apart from this.")
+                .font(T.callout).foregroundStyle(P.ink2)
+        }
     }
 
     @ViewBuilder var spokenReplies: some View {

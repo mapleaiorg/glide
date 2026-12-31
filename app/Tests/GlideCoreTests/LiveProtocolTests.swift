@@ -42,8 +42,30 @@ import Testing
         #expect(LiveProviders.forApp("gemini-live:gemini-4-live") == "gemini-live:gemini-4-live")
     }
 
-    @Test func defaultIsGeminiLive1AndDuplexIsAChoice() {
-        #expect(LiveProviders.appDefault == "gemini-live:gemini-live-1")
+    @Test func defaultIsGPTLiveOrTheModelWhoseKeyIsSaved() {
+        #expect(LiveProviders.appDefault == "gpt-live:gpt-live-1.2")
+        #expect(LiveProviders.firstWorking { _ in false } == "gpt-live:gpt-live-1.2")
+        #expect(LiveProviders.firstWorking { _ in true } == "gpt-live:gpt-live-1.2")
+        #expect(LiveProviders.firstWorking { $0 == "GEMINI_API_KEY" } == "gemini-live:gemini-live-1")
+        for choice in LiveProviders.choices {
+            #expect(LiveProviders.forApp(choice.spec) == choice.spec)
+            #expect(BrainLaunch.brainKeyAccounts(provider: "Demo", liveProvider: choice.spec).first == choice.keyAccount)
+        }
+        #expect(Disclosure.recipients(provider: "Anthropic", liveProvider: LiveProviders.appDefault, openAIKey: false)
+            == ["Anthropic", "OpenAI"])
+    }
+
+    @Test func theCostLineNamesTheLimitOnlyWhenThereIsOne() throws {
+        let data = #"{"session_usd":0.021,"today_usd":0.214,"cap_usd":1}"#.data(using: .utf8)!
+        let cost = try JSONDecoder().decode(LiveCost.self, from: data)
+        #expect(cost.line == "$0.02 this session, $0.21 of $1.00 today")
+        var free = cost
+        free.cap_usd = 0
+        #expect(free.line == "$0.02 this session, $0.21 today")
+        #expect(LiveProviders.dailyLimits.contains(1) && LiveProviders.dailyLimits.contains(0))
+    }
+
+    @Test func geminiLiveDuplexIsAChoice() {
         #expect(LiveProviders.forApp("gemini-duplex:gemini-live-duplex-1") == "gemini-duplex:gemini-live-duplex-1")
         // The full-duplex model goes to Google like the other Gemini Live models.
         #expect(Disclosure.recipients(provider: "Anthropic", liveProvider: "gemini-duplex:gemini-live-duplex-1", openAIKey: false)

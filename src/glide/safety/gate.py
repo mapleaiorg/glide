@@ -76,6 +76,7 @@ if TYPE_CHECKING:
 from .. import native
 from ..commands import (
     ELEMENT_VERBS,
+    MUTATING,
     NAME_KEYS,
     Command,
     command_element,
@@ -105,6 +106,7 @@ from ..decide.local import (
     unread_words,
 )
 from ..elements import SECRET_FIELD_NAME, TEXT_KEYS
+from ..fence import Fence
 from ..platforms import resolve_platform
 from ..typed_text import remember as remember_typed
 from ..typed_text import scrub_secrets
@@ -4622,6 +4624,7 @@ class SafetyGate:
         platform: str | None = None,
         fast_path: bool = True,
         profile: str = GATE_MAIN,
+        fence: Fence | None = None,
     ):
         if profile not in (GATE_MAIN, GATE_FLOOR):
             raise ValueError(f"unknown gate profile {profile!r}")
@@ -4720,6 +4723,8 @@ class SafetyGate:
         # session's profile and, when configured, MAPLE grants. It can only
         # escalate a verdict; None keeps the gate exactly as it was.
         self.authority: ConsequenceAuthority | None = None
+        self.fence = Fence() if fence is None else fence
+        self.front_app: str | None = None  # the bundle id in front, set by the brain each turn
 
     @property
     def typed_line(self) -> str:
@@ -4846,7 +4851,25 @@ class SafetyGate:
             down.add("mouse")
         return native.engine.rules(self.platform, self.mode, cmd.verb, native.encode(args), sorted(down), risk_only)
 
+    def in_front(self) -> tuple[str | None, ...]:
+        """Names and bundle ids of the app input goes to, when known."""
+        return (self.front_app,)
+
+    def fence_check(self, cmd: Command) -> Verdict | None:
+        """Nothing opens an app behind the fence, and nothing acts while one
+        is in front, except opening another app or letting go of a key."""
+        if cmd.verb == "open":
+            why = self.fence.blocks(cmd.args.get("text"))
+        elif cmd.verb in MUTATING or cmd.verb == "move":
+            why = self.fence.blocks(*self.in_front())
+        else:
+            return None
+        return Verdict("deny", why) if why else None
+
     def rule_check(self, cmd: Command, held: Iterable[str] = ()) -> Verdict | None:
+        fenced = self.fence_check(cmd)
+        if fenced is not None:
+            return fenced
         # A menu's rule depends on the gate profile, which the engine is not told.
         if native.engine and cmd.verb != "menu":
             held = tuple(held)

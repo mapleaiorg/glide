@@ -57,6 +57,8 @@ public final class Executor {
     public var mode: InputMode
     /// App name or bundle id to aim background input at; nil = the app under the point.
     public var targetApp: String?
+    /// Apps no command opens or acts in (Settings > Privacy).
+    public var fence = Fence()
     var documentBinding: DocumentBinding?
     public let poster: EventPoster
     public let clock: SessionClock
@@ -624,6 +626,39 @@ public final class Executor {
         }
     }
 
+    // MARK: - Fence
+
+    /// The app at a point on screen, Glide's own windows left out. Replaceable in tests.
+    public lazy var appAt: (CGPoint) -> pid_t? = { [unowned self] in Apps.pidAt($0, excluding: [self.ownPID]) }
+
+    func isFenced(_ pid: pid_t?) -> Bool {
+        guard let pid, pid != ownPID else { return false }
+        let app = appOfPID(pid)
+        return fence.blocks(bundleID: app.bundleID, name: app.name)
+    }
+
+    /// Whether a line would act in a fenced app: the app under its points, or
+    /// for keys the app they go to. Releasing what is held always goes through.
+    /// (`open` checks the app it resolves to, see `open`.)
+    func fenced(_ cmd: Command, mapping: Mapping?) -> Bool {
+        guard mode == .drive || mode == .background, !cmd.isShow else { return false }
+        func at(_ x: Int, _ y: Int) -> Bool {
+            guard let g = mapping?.toGlobal(Double(x), Double(y)) else { return false }
+            return isFenced(appAt(CGPoint(x: g.x, y: g.y)))
+        }
+        switch cmd {
+        case .drag(let x1, let y1, let x2, let y2): return at(x1, y1) || at(x2, y2)
+        case .click(let x, let y, _, _), .double(let x, let y), .scroll(let x, let y, _, _): return at(x, y)
+        case .holdMouse:
+            let p = pointerLocation()
+            return isFenced(appAt(CGPoint(x: p.x, y: p.y)))
+        case .type, .press, .hold, .menu:
+            guard case .app(let pid) = keysTarget() else { return false }
+            return isFenced(pid)
+        default: return false
+        }
+    }
+
     // MARK: - Execute
 
     /// Marks the time this executor acts, so nothing it posts can approve
@@ -648,6 +683,7 @@ public final class Executor {
             documentBinding?.cancel()
             return ExecOutcome(ok: false, error: "document_requires_exact_element", via: "none")
         }
+        if fenced(cmd, mapping: mapping) { return ExecOutcome(ok: false, error: Fence.refusal, via: "none") }
         // The click just before, for the focus check of a 'type'. A wait (or
         // anything that posts nothing) keeps it; any other input line drops it.
         let priorClick = lastClickForFocus
@@ -843,10 +879,13 @@ public final class Executor {
             let copy = copyProbe(cmd, keysPID: keysTo != nil ? keyPID : nil)
             let t = clock.now()
             do {
-                try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard)
+                // A fenced app can come to the front in the middle of a long line.
+                let guarded = { [unowned self] in keyGuard?() ?? !self.isFenced(self.frontmostPID()) }
+                try postAll(planned, to: .system, keysTo: keysTo, beforeKey: guarded)
             } catch is TargetLeftFront {
                 // Keys stop only on the pid path, so what went out went to the pid.
-                return ExecOutcome(ok: false, error: Self.targetChanged, via: keysTo != nil ? "pid-events" : "hid-events",
+                return ExecOutcome(ok: false, error: isFenced(frontmostPID()) ? Fence.refusal : Self.targetChanged,
+                                   via: keysTo != nil ? "pid-events" : "hid-events",
                                    postedAt: t, planned: planned, cursor: cursor)
             } catch let refused as RefusedKeys {
                 return ExecOutcome(ok: false, error: refused.message, via: "none", planned: planned, cursor: cursor)
@@ -2540,6 +2579,9 @@ public final class Executor {
         return Bundle(url: url)?.bundleIdentifier?.lowercased() == t
     }
 
+    /// The bundle id of the app at a path. Replaceable in tests.
+    public var bundleAt: (String) -> String? = { Bundle(path: $0)?.bundleIdentifier }
+
     // Only these names reach System Settings. Never accept a scheme, query
     // or extension identifier from an open line, or use a custom URL handler.
     static let settingsPanes = [
@@ -2607,6 +2649,16 @@ public final class Executor {
             return fail(targetApp == nil ? "open_not_found: did_you_mean=\(close.name)" : "open_not_found")
         } catch {
             return fail("open_invalid_url")
+        }
+        let fencedPath: String?
+        switch target {
+        case .link(let url, let browser): fencedPath = (browser ?? defaultHandler(url))?.path
+        case .app(let path): fencedPath = path
+        case .folder: fencedPath = nil
+        }
+        if let path = fencedPath,
+           fence.blocks(bundleID: bundleAt(path), name: URL(fileURLWithPath: path).lastPathComponent) {
+            return fail(Fence.refusal)
         }
         let kind: String
         switch target {
@@ -3052,6 +3104,7 @@ public final class Executor {
             if Self.isPromptHost(bundleOfPID(pid)) { return fail(Self.systemPromptInFront, Self.systemPromptDetail) }
             return fail("off_target_element")
         }
+        if !cmd.isShow, isFenced(pid) { return fail(Fence.refusal) }
         let now = ElementReader.snapshot(node)
         if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }
         guard let now else { return fail("stale_target", "element gone") }

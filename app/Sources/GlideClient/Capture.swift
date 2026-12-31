@@ -47,6 +47,9 @@ public struct CaptureOptions: Sendable {
     /// Black out password manager windows (PasswordManagers) in every frame,
     /// on the whole screen and in Private mode. On unless Settings turns it off.
     public var hidePasswordManagers = true
+    /// Apps whose windows are black in every frame, whatever the setting
+    /// above says (Settings > Privacy).
+    public var fence = Fence()
     /// `screen`: the whole display, every window. `app` (Private mode): only
     /// `targetApp`'s windows, masked; nothing at all without a target app.
     public var mode: CaptureMode = .defaultMode
@@ -554,6 +557,17 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    /// Windows of the apps behind the fence, black whatever "Hide password
+    /// managers" says. Replaceable in tests.
+    lazy var fencedWindows: () -> [CGRect] = { [weak self] in
+        guard let self else { return [] }
+        let target = self.options.guardsFrames ? self.bound?.pid : nil
+        return PasswordManagers.rects(self.windowList(), capturedPID: target, fence: self.options.fence,
+                                      passwordManagers: false) {
+            NSRunningApplication(processIdentifier: $0)?.bundleIdentifier
+        }
+    }
+
     /// The list read for the previous frame: it was current before this
     /// frame's pixels were captured.
     var lastPasswordManagerWindows: [CGRect] = []
@@ -562,8 +576,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// now, after it arrived: a vault that opened or closed in between is
     /// blacked out either way.
     func hiddenWindows() -> [CGRect] {
-        guard options.hidePasswordManagers else { return [] }
-        let now = passwordManagerWindows()
+        let now = (options.hidePasswordManagers ? passwordManagerWindows() : []) + fencedWindows()
         defer { lastPasswordManagerWindows = now }
         return lastPasswordManagerWindows + now
     }

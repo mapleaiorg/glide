@@ -84,9 +84,9 @@ def pcm(n, value=1000):
     return array.array("h", [value] * n).tobytes()
 
 
-def test_default_live_model_is_gemini_live_1():
-    assert DEFAULT_LIVE == "gemini-live:gemini-live-1"
-    assert Config().live_provider == "gemini-live:gemini-live-1"
+def test_default_live_model_is_gpt_live():
+    assert DEFAULT_LIVE == "gpt-live:gpt-live-1.2"
+    assert Config().live_provider == "gpt-live:gpt-live-1.2"
 
 
 def test_fallbacks_stay_with_the_same_company():

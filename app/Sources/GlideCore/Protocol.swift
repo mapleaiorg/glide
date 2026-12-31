@@ -31,6 +31,7 @@ public enum EventType {
     public static let liveState = "live.state"
     public static let liveTranscript = "live.transcript"
     public static let liveActivity = "live.activity"
+    public static let liveCost = "live.cost"
     public static let axQuery = "ax.query"
     public static let sessionCreated = "session.created"
     public static let labelUpdated = "computer.label.updated"
@@ -133,6 +134,8 @@ public struct SessionCreate: Codable, Equatable, Sendable {
     /// Windows PC would plan Windows shortcuts and check Windows key combos
     /// for this Mac (Cmd+Delete would not ask).
     public var platform: String?
+    /// The user's fence (Fence.swift): apps never captured, read or acted on.
+    public var fenced_apps: [String]? = nil
 
     public init(client: String = Glide.clientName, displays: [DisplayInfo], mode: InputMode, inputBackend: String, targetApp: String? = nil,
                 capture: CaptureMode = .defaultMode, confirmations: Bool = true,
@@ -155,8 +158,24 @@ public struct SessionCreate: Codable, Equatable, Sendable {
 /// Live backends the app may start. Untested ones (the Qwen Omni stub) and
 /// the offline fake stay reachable from `glide-client` for development only.
 public enum LiveProviders {
-    public static let appDefault = "gemini-live:gemini-live-1"
-    public static let appVendors: Set<String> = ["gemini-live", "gemini", "gemini-duplex", "openai-realtime", "realtime", "openai"]
+    public static let appDefault = "gpt-live:gpt-live-1.2"
+    public static let appVendors: Set<String> = ["gpt-live", "gemini-live", "gemini", "gemini-duplex", "openai-realtime",
+                                                 "realtime", "openai"]
+    /// The models Settings > Voice lists, the default first.
+    public static let choices: [(spec: String, name: String, keyAccount: String)] = [
+        (appDefault, "GPT-Live 1.2 (OpenAI)", "OPENAI_API_KEY"),
+        ("openai-realtime:gpt-realtime-2.1", "GPT Realtime 2.1 (OpenAI)", "OPENAI_API_KEY"),
+        ("gemini-live:gemini-live-1", "Gemini Live 1 (Google)", "GEMINI_API_KEY"),
+        ("gemini-duplex:gemini-live-duplex-1", "Gemini Live Duplex 1 (Google)", "GEMINI_API_KEY"),
+    ]
+    /// Spending limits a day Settings offers, in dollars; 0 is no limit.
+    public static let dailyLimits: [Double] = [0.5, 1, 2, 5, 10, 0]
+
+    /// The model for someone who never picked one: the first whose key is
+    /// saved, else the default. Someone with only a Gemini key keeps Live.
+    public static func firstWorking(keySaved: (String) -> Bool) -> String {
+        choices.first { keySaved($0.keyAccount) }?.spec ?? appDefault
+    }
 
     /// `spec` when the app may use it, else the default.
     public static func forApp(_ spec: String?) -> String {
@@ -249,6 +268,20 @@ public struct LiveTranscript: Codable, Equatable, Sendable {
     public var role: String  // user | agent
     public var text: String
     public var final: Bool?
+}
+
+/// Dollars: this session, today, and the daily limit that ends Live (0: none).
+public struct LiveCost: Codable, Equatable, Sendable {
+    public var session_usd: Double
+    public var today_usd: Double
+    public var cap_usd: Double
+
+    /// "$0.02 this session, $0.21 of $1.00 today", for the bar.
+    public var line: String {
+        let money = { (v: Double) in String(format: "$%.2f", v) }
+        let today = cap_usd > 0 ? "\(money(today_usd)) of \(money(cap_usd)) today" : "\(money(today_usd)) today"
+        return "\(money(session_usd)) this session, \(today)"
+    }
 }
 
 public struct LiveActivity: Codable, Equatable, Sendable {
@@ -568,6 +601,9 @@ public struct ClientState: Codable, Equatable, Sendable {
     /// Accessibility reader (a lifted Mail hold): the planner works from the
     /// pixels. Absent otherwise.
     public var page_unreadable: Bool? = nil
+    /// Another app is playing sound through the speakers (SpeakerWatch), so a
+    /// voice may not be the user's. Absent: unknown.
+    public var audio_playing: Bool? = nil
     public init(held: [String], frontmostApp: String?, pointerX: Double, pointerY: Double, axFocus: (role: String, title: String)? = nil,
                 focusContext: String? = nil, focusAfterCmd: String? = nil, focusBundle: String? = nil,
                 focusChrome: Bool? = nil) {

@@ -65,6 +65,9 @@ pub struct SessionCreate {
     pub platform: Option<Platform>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_notes: Option<bool>,
+    /// Apps never captured, read or acted on, by name or bundle id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fenced_apps: Option<Vec<String>>,
     /// The app that started the brain proves its owner token with a fresh
     /// nonce and HMAC-SHA256(token, "glide owner app\n" + nonce); the
     /// token itself never crosses the socket.
@@ -196,6 +199,12 @@ pub struct ClientState {
     pub frames_held: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frames_held_since: Option<f64>,
+    /// Frames go out from a page no Accessibility reader can read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_unreadable: Option<bool>,
+    /// Another app is playing sound through the speakers. Absent: unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_playing: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -680,6 +689,15 @@ pub struct LiveTranscript {
     pub text: String,
     #[serde(rename = "final", default, skip_serializing_if = "Option::is_none")]
     pub is_final: Option<bool>,
+}
+
+/// Dollars: this session, today, and the daily limit that ends Live (0: none).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct LiveCost {
+    pub session_usd: f64,
+    pub today_usd: f64,
+    pub cap_usd: f64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

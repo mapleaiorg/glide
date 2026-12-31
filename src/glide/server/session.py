@@ -14,7 +14,7 @@ from dataclasses import asdict, replace
 from io import BytesIO
 from pathlib import Path
 
-from .. import __version__, draw, instant
+from .. import __version__, draw, fence, instant
 from ..app_notes import AppNotes
 from ..audio import local_speech
 from ..audio.local_speech import LocalSpeechError, is_local, voice_stays_local
@@ -29,6 +29,7 @@ from ..clock import SessionClock
 from ..commands import MAX_TYPE_CHARS, quote
 from ..decide import Question, get_decider
 from ..decide import failure as decider_failure
+from ..fence import DEFAULT_FENCED, Fence
 from ..providers import get_provider
 from ..redact import describe_error, error_text, redact, redact_value
 from ..safety.acting import AgentActing, LockUnavailable
@@ -148,6 +149,7 @@ DRIVE_REFUSED = "drive refused: Drive needs the app that started this brain, or 
 # Live vendor -> (company, Keychain account) for "Live needs a ... key".
 LIVE_KEYS = {
     "gemini-live": ("Gemini", "GEMINI_API_KEY"),
+    "gpt-live": ("OpenAI", "OPENAI_API_KEY"),
     "openai-realtime": ("OpenAI", "OPENAI_API_KEY"),
     "realtime": ("OpenAI", "OPENAI_API_KEY"),
     "openai": ("OpenAI", "OPENAI_API_KEY"),
@@ -587,6 +589,7 @@ class Session:
         self.connecting = None  # model server connections being opened (warm_connections)
         self.display = 0
         self.live = None
+        self.no_questions = False  # set while a finished clause of an unfinished sentence runs
         # Live start attempts so far: a late stop of an older Live reports its
         # end only when no newer attempt came since (live_stop, public #1374).
         self.live_starts = 0
@@ -607,6 +610,8 @@ class Session:
         # display.
         self.capture_mode = "screen"
         self.confirmations = getattr(cfg, "confirmations", True)
+        # Apps never captured, read or acted on (fence.py).
+        self.fence = Fence(getattr(cfg, "fenced_apps", DEFAULT_FENCED))
         # True when this session presented the owner token of the app that
         # started the brain (Hub.is_owner, public #958). Only the owner may
         # loosen the brain's own settings; others can only tighten them.
@@ -764,6 +769,12 @@ class Session:
         await self.emit("drive.answered", request_id=rid, approved=approved, by=by)
         return True
 
+    async def ask_to_start(self, summary):
+        """One click before a request starts. It stands in for no confirmation
+        inside the task: the gate still asks about each step."""
+        key = uuid.uuid4().hex
+        return await self.request(key, "confirm.request", 60, confirm_id=key, summary=summary, countdown_s=60) is True
+
     def resolve(self, key, value):
         future = self.pending.get(key)
         if future and not future.done():
@@ -820,6 +831,16 @@ class Session:
         target = data.get("target_app")
         if target is not None and not (isinstance(target, str) and len(target) <= 256 and target.isprintable()):
             raise ValueError("invalid target_app")
+        fenced = data.get("fenced_apps")
+        if fenced is not None:
+            if not isinstance(fenced, list):
+                raise ValueError("invalid fenced apps")
+            # The app that started the brain sends the user's whole list.
+            # Any other client can only add to the brain's own.
+            fenced = fence.clean(fenced)
+            self.fence = Fence(fenced if self.owner else fence.clean([*self.fence.apps, *fenced]))
+        if target is not None and (why := self.fence.blocks(target)):
+            raise ValueError(why)
         self.target_app = target if isinstance(target, str) and target.strip() else None
         capture = data.get("capture")
         if capture is not None and capture not in ("screen", "app"):
@@ -1725,7 +1746,18 @@ class Session:
             raise DryRunOnly()
         return self.brain(provider, decider, planning=True, model=model)
 
-    async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False, carry=None, typed=False):
+    async def start(
+        self,
+        text,
+        mode=None,
+        provider=None,
+        decider=None,
+        key=None,
+        user=False,
+        carry=None,
+        typed=False,
+        context="",
+    ):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
         remember them. Live delegation, MCP clients and model-added tasks are not.
@@ -1733,6 +1765,9 @@ class Session:
         carry: the brain of an earlier task of the same task list; what it
         sent counts as sent, so the planner asks before sending again
         (public #95), as within one task.
+
+        context: what a spoken request refers to ("the blue one"), for the
+        planner alone. It is never part of the task's title.
 
         typed=True: the text came from the text box, not speech or a History
         replay, whose title may have been spoken (grounding).
@@ -1805,6 +1840,9 @@ class Session:
             raise
         if carry is not None:
             b.carry_sends(carry)
+        if context:
+            b.hints.append(context)
+            b.private_hints.append(context)  # like the memory: in the prompt, never in the run log
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         self.task_modes[t.id] = self.mode
         if user:
@@ -2804,6 +2842,7 @@ class Session:
 
     async def _live_connect(self, provider, speak):
         from ..live import LiveAgent, ProviderGrounder, Resolver, fallbacks, make_backend
+        from ..live.budget import LiveBudget
 
         cfg = self.cfg
         if provider is not None and not isinstance(provider, str):
@@ -2831,6 +2870,10 @@ class Session:
                 error=f"{why}: Live mode would stream your voice to its model",
             )
             raise ValueError("live mode is off while voice stays on this Mac")
+        budget = None if split_spec(spec)[0] == "fake" else LiveBudget(cfg.data_dir, cfg.live_daily_cap_usd)
+        if budget is not None and budget.used_up:
+            await self.emit("live.state", on=False, provider=redact(spec), error=budget.why())
+            raise LiveStartError(budget.why())
         # The chosen model first, then the same company's fallbacks (a model
         # out of quota or not served yet). A client other than the app gets a
         # fallback only when the brain's config allows it too.
@@ -2857,7 +2900,7 @@ class Session:
                 decider = get_decider(cfg.decider, cfg)
                 elements = self.elements if self.takes_tables else None
                 resolver = Resolver(ax, grounder, self.ring.newest, chooser=decider, elements=elements, ring=self.ring)
-                agent = LiveAgent(self, backend, resolver, decider, speak=speak)
+                agent = LiveAgent(self, backend, resolver, decider, speak=speak, budget=budget)
                 await agent.start()
                 break
             except Exception as exc:
@@ -3193,7 +3236,7 @@ class Session:
             from ..capture.gate import ChangeGate
 
             self.capture = Capturer(
-                make_backend("auto", self.cfg.exclude_bundle_ids),
+                make_backend("auto", self.fence.hidden(self.cfg.exclude_bundle_ids)),
                 pick_display(self.cfg.display),
                 self.clock,
                 self.ring,

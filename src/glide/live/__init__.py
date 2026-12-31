@@ -28,7 +28,7 @@ __all__ = [
     "DEFAULT_LIVE",
 ]
 
-DEFAULT_LIVE = "gemini-live:gemini-live-1"
+DEFAULT_LIVE = "gpt-live:gpt-live-1.2"
 LIVE_VENDORS = {
     "gemini-live": "gemini",
     "gemini": "gemini",
@@ -36,6 +36,7 @@ LIVE_VENDORS = {
     "openai-realtime": "openai",
     "realtime": "openai",
     "openai": "openai",
+    "gpt-live": "gpt_live",
     "qwen": "qwen",
     "qwen-omni": "qwen",
     "dashscope": "qwen",
@@ -50,7 +51,7 @@ def make_backend(spec: str | None, config, *, speak: bool = False, **kw) -> Live
         raise ValueError(f"unknown live provider {vendor!r}; known: {', '.join(sorted(LIVE_VENDORS))}")
     module = importlib.import_module(f"{__name__}.{mod}")
     # Only the OpenAI-compatible backends negotiate voice output on connect.
-    if mod in ("openai", "qwen"):
+    if mod in ("openai", "qwen", "gpt_live"):
         kw["speak"] = speak
     return module.create(model, config, **kw)
 

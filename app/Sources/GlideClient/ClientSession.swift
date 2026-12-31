@@ -114,6 +114,7 @@ public struct SessionEvents {
     public var liveState: (LiveState) -> Void = { _ in }
     public var liveTranscript: (LiveTranscript) -> Void = { _ in }
     public var liveActivity: (LiveActivity) -> Void = { _ in }
+    public var liveCost: (LiveCost) -> Void = { _ in }
     public var axQuery: (AXQuery, Int, Double) -> Void = { _, _, _ in }  // (query, elements, ms)
     /// A point or ink line was shown on the overlay.
     public var guide: (GuideMark) -> Void = { _ in }
@@ -396,6 +397,8 @@ public final class ClientSession {
         executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
         executor.documentBinding = config.documentBinding
         executor.axWatcher = axWatcher
+        executor.fence = config.capture.fence
+        simulation.fence = config.capture.fence
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         connection = BrainConnection(url: config.brainURL)
@@ -579,10 +582,28 @@ public final class ClientSession {
         connection.close()
     }
 
+    public static let fencedTarget = "That app is behind your fence, so Glide does not share or use it. "
+        + "Take it off the list in Settings > Privacy first."
+
+    /// Private mode with an app the fence hides: there is nothing to share.
+    var targetIsFenced: Bool {
+        guard let name = config.targetApp else { return false }
+        let app = Apps.find(name)
+        return config.capture.fence.blocks(bundleID: app?.bundleIdentifier, name: app?.localizedName ?? name)
+            || config.capture.fence.blocks(bundleID: nil, name: name)
+    }
+
     func opened() {
+        if targetIsFenced {
+            events.log("the shared app is behind the fence; closing")
+            events.disconnected(Self.fencedTarget)
+            close()
+            return
+        }
         let displays = Displays.all().map(Displays.info)
-        let create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend, targetApp: config.targetApp,
+        var create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend, targetApp: config.targetApp,
                                    capture: config.captureMode, confirmations: config.confirmations, capabilities: capabilities)
+        create.fenced_apps = config.capture.fence.apps
         var data = (try? JSONValue.from(create)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
@@ -1213,7 +1234,7 @@ public final class ClientSession {
             send(EventType.axResult, none)
             return
         }
-        let app = appForAX(config.targetApp, capturer?.bound)
+        let app = readableApp()
         let bundle = app?.bundleIdentifier
         let keys = keysBundleNow()
         let readFocus = readFocusNow, readContainer = readFocusContainer
@@ -1549,7 +1570,15 @@ public final class ClientSession {
         Apps.coveringWindows(excluding: [ProcessInfo.processInfo.processIdentifier])
     }
 
-    /// The app a whole-screen table may list: none for a password manager
+    /// The app whose focus and menus may be read now: none for a fenced one.
+    func readableApp() -> NSRunningApplication? {
+        appForAX(config.targetApp, capturer?.bound).flatMap { app in
+            config.capture.fence.blocks(bundleID: tableSourceBundle(app), name: app.localizedName) ? nil : app
+        }
+    }
+
+    /// The app a whole-screen table may list: none for a fenced app
+    /// (Settings > Privacy), none for a password manager
     /// while "Hide password managers" is on (its windows are blacked out of
     /// the frames, so its text never goes out in a table either), none for
     /// System Settings with its Passwords pane open, and none for the app in
@@ -1561,9 +1590,12 @@ public final class ClientSession {
     /// `screenTableSource`'s check, as a value safe to run off the main thread.
     var sourceHidden: (NSRunningApplication) -> Bool {
         let hidePM = config.capture.hidePasswordManagers, showing = tableSourceShowing, bundle = tableSourceBundle
+        let fence = config.capture.fence
         return { app in
-            PasswordManagers.hidesTable(bundleID: bundle(app), appName: app.localizedName,
-                                        hidePasswordManagers: hidePM, showing: showing(app))
+            let id = bundle(app)
+            return fence.blocks(bundleID: id, name: app.localizedName)
+                || PasswordManagers.hidesTable(bundleID: id, appName: app.localizedName,
+                                               hidePasswordManagers: hidePM, showing: showing(app))
         }
     }
 
@@ -1756,6 +1788,9 @@ public final class ClientSession {
     static func shownLabel(_ label: String, microphoneOpen: Bool) -> String {
         !microphoneOpen && label == AgentLabel.listening.rawValue ? AgentLabel.idle.rawValue : label
     }
+
+    /// Another app is playing sound now, nil when unknown. Replaceable in tests.
+    var otherAudio: () -> Bool? = { SpeakerWatch.otherAudio() }
 
     /// This client's microphone is capturing now: the app's answer
     /// (`microphoneOpen`) when it gives one, else whether Live is on.
@@ -2029,7 +2064,7 @@ public final class ClientSession {
             return
         }
         let trusted = AXPermission.trusted
-        let app = appForAX(config.targetApp, capturer?.bound)
+        let app = readableApp()
         let after = lastRanCmd
         let bundle = app?.bundleIdentifier
         let readContainer = readFocusContainer
@@ -2079,7 +2114,7 @@ public final class ClientSession {
         } else if axTrusted(), !readingFocus {
             syncAXWatcherTarget()
             readingFocus = true
-            let app = appForAX(config.targetApp, capturer?.bound)
+            let app = readableApp()
             let after = lastRanCmd
             let bundle = app?.bundleIdentifier
             let readContainer = readFocusContainer
@@ -2116,6 +2151,7 @@ public final class ClientSession {
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
         s.page_unreadable = pageUnreadable ? true : nil
+        s.audio_playing = live == nil ? nil : otherAudio()
         // Only on change, and the pointer only coarsely, to keep traffic low.
         var coarse = s
         coarse.pointer = .init(x: (p.x / 50).rounded() * 50, y: (p.y / 50).rounded() * 50)
@@ -2227,6 +2263,8 @@ public final class ClientSession {
                 if t.role == "user" { overlay?.model.transcript(t.text) } else { overlay?.model.say(t.text) }
                 events.liveTranscript(t)
             }
+        case EventType.liveCost:
+            if let c = try? env.payload(LiveCost.self) { events.liveCost(c) }
         case EventType.liveActivity:
             if let a = try? env.payload(LiveActivity.self) {
                 if a.interrupted == true { voice?.flush() }

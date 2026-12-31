@@ -75,7 +75,7 @@ public enum BrainLaunch {
     public static func brainKeyAccounts(provider name: String, liveProvider: String) -> [String] {
         let liveVendor = liveProvider.split(separator: ":").first.map { $0.lowercased() } ?? ""
         let liveKey = ["gemini-live": "GEMINI_API_KEY", "gemini": "GEMINI_API_KEY", "gemini-duplex": "GEMINI_API_KEY",
-                       "openai-realtime": "OPENAI_API_KEY", "realtime": "OPENAI_API_KEY",
+                       "gpt-live": "OPENAI_API_KEY", "openai-realtime": "OPENAI_API_KEY", "realtime": "OPENAI_API_KEY",
                        "openai": "OPENAI_API_KEY"][liveVendor]
         var out: [String] = []
         for a in [provider(named: name).keyAccount, liveKey, "OPENAI_API_KEY"].compactMap({ $0 }) where !out.contains(a) {
@@ -113,6 +113,10 @@ public enum BrainLaunch {
         env["PYTHONUNBUFFERED"] = "1"
         return env
     }
+
+    /// The most Live may cost in a day, in dollars (0: no limit), for the
+    /// brain the app starts.
+    public static let liveLimitEnv = "GLIDE_LIVE_DAILY_CAP_USD"
 
     /// The brain reads its owner token from here once at start and removes
     /// it from its environment (public #958).

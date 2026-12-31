@@ -18,6 +18,7 @@ from typing import TextIO
 
 from . import __version__, app_status
 from .config import Config, ConfigError, gate_profile_notice, load_config, read_back_flags, split_spec
+from .fence import Fence
 from .platforms import THIS_COMPUTER
 from .redact import describe_error, redact
 
@@ -158,6 +159,7 @@ def _key_vendor(spec: str) -> str | None:
         "gemini-decision": "gemini",
         "claude": "anthropic",
         "google": "gemini",
+        "gpt-live": "openai",
         "gemini-live": "gemini",
         "gemini-duplex": "gemini",
         "gemini-computer-use": "gemini",
@@ -1161,7 +1163,7 @@ async def _run_async(args, cfg: Config) -> int:
 
     try:
         display = pick_display(cfg.display)
-        backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
+        backend = make_backend(args.capture_backend, Fence(cfg.fenced_apps).hidden(cfg.exclude_bundle_ids))
     except Exception as exc:
         out(f"capture unavailable: {exc}")
         tele.close()
@@ -1229,6 +1231,7 @@ async def _run_async(args, cfg: Config) -> int:
             confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
             fast_path=cfg.risk_fast_path,
             profile=cfg.gate_profile,
+            fence=Fence(cfg.fenced_apps),
         )
         gate.authority = authority  # one authority for the whole run, whatever the task list
         return gate
@@ -1796,7 +1799,7 @@ def cmd_bench(args) -> int:
     cfg = _config_from_args(args)
     try:
         display = pick_display(cfg.display)
-        backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
+        backend = make_backend(args.capture_backend, Fence(cfg.fenced_apps).hidden(cfg.exclude_bundle_ids))
     except Exception as exc:
         print(f"capture unavailable: {exc}", file=sys.stderr)
         return 2

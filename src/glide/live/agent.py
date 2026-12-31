@@ -36,6 +36,8 @@ from ..native import engine
 from ..redact import describe_error
 from ..types import Frame, ToolSpec
 from .base import PER_MINUTE, LiveBackend, LiveEvent, Usage
+from .budget import LiveBudget
+from .clauses import EarlyClauses
 from .echo import TranscriptEcho, word_count
 from .resolve import Found, Resolver
 
@@ -393,7 +395,9 @@ def act_failed(status: str) -> bool:
 # How long Live's close waits for its pumps to finish a send and stop. A
 # backend whose send ignores the cancellation is left behind: holding the
 # session's stop is worse (session.py waits the same brief time for Live tools).
+NOT_CLICKED = "not started: other audio was playing, so the user has to confirm the request on screen, and did not"
 PUMP_CLOSE_WAIT_S = 2.0
+METER_S = 5.0  # how often the session's cost is added to today's
 
 
 def _consume_result(task: asyncio.Task) -> None:
@@ -420,8 +424,16 @@ class LiveAgent:
         burst_s: float = 2.0,
         idle_pause_s: float = IDLE_PAUSE_S,
         speak: bool = False,
+        budget: LiveBudget | None = None,
     ):
         self.s = session
+        self.budget = budget
+        self.counted_usd = 0.0  # of this session, already in the budget
+        # Clauses of the sentence being said that may already run (clauses.py),
+        # and those that did since the last request went to the planner.
+        self.early = EarlyClauses(self._match_early)
+        self.early_done: list[str] = []
+        self._early_calls = 0
         self.backend = backend
         self.resolver = resolver
         self.decider = decider
@@ -672,17 +684,21 @@ class LiveAgent:
         return self.epoch
 
     async def start(self) -> None:
-        prompt = LIVE_PROMPT
+        prompt = getattr(self.backend, "prompt", None) or LIVE_PROMPT
         if self.speak and self.backend.name.startswith("openai-realtime:"):
             prompt = prompt.replace(_DEFAULT_TURN, _SPOKEN_TURN)
-        await self.backend.connect(prompt, TOOLS)
+        sees = getattr(self.backend, "sees_screen", True) is not False
+        await self.backend.connect(prompt, TOOLS if sees else ())
         self.metrics.started_t = self.s.clock.now()
         self.last_activity_t = self.metrics.started_t
         self.loops = [
             asyncio.create_task(self._events()),
-            asyncio.create_task(self._frames()),
             asyncio.create_task(self._audio()),
         ]
+        if sees:
+            self.loops.append(asyncio.create_task(self._frames()))
+        if self.budget is not None:
+            self.loops.append(asyncio.create_task(self._meter()))
         for task in self.loops:
             task.add_done_callback(self._pump_done)
 
@@ -716,6 +732,44 @@ class LiveAgent:
             # back must not hold the stop.
             await asyncio.wait(waits, timeout=PUMP_CLOSE_WAIT_S)
         await self.backend.close()
+        self.count_cost()
+
+    def cost_usd(self) -> float:
+        """What this session has cost so far: tokens, and minutes for a model
+        billed by time (the seconds the server counted, when it says)."""
+        m = self.metrics
+        billed = getattr(self.backend, "billed_seconds", None)
+        seconds = billed if isinstance(billed, (int, float)) else max(0.0, self.s.clock.now() - m.started_t)
+        return m.usage.cost(self.backend.model) + seconds / 60 * PER_MINUTE.get(self.backend.model, 0.0)
+
+    def count_cost(self) -> None:
+        """Add what the session cost since the last time to today's total."""
+        if self.budget is None:
+            return
+        now = self.cost_usd()
+        fresh, self.counted_usd = now - self.counted_usd, max(now, self.counted_usd)
+        if fresh > 0:
+            try:
+                self.budget.add(fresh)
+            except OSError as exc:
+                self.metrics.errors.append(f"budget: {type(exc).__name__}")
+
+    async def _meter(self) -> None:
+        """Keep today's spending current and end Live at the user's limit."""
+        while True:
+            await asyncio.sleep(METER_S)
+            self.count_cost()
+            await self.s.emit(
+                "live.cost",
+                session_usd=round(self.cost_usd(), 4),
+                today_usd=round(self.budget.spent, 4),
+                cap_usd=self.budget.cap,
+            )
+            if (warning := self.budget.warning()) is not None:
+                await self.s.emit("say", text=warning)
+            if self.budget.used_up and self.s.live is self:
+                await self.s.live_stop(reason=self.budget.why())
+                return
 
     def cancel_tools(self, *, reply_queued: bool = False) -> list[asyncio.Task]:
         """Cancel the running tool calls and return them, so a caller can wait
@@ -1199,6 +1253,8 @@ class LiveAgent:
                     hint = None
                 if hint:
                     kind = "candidate_" + hint.kind
+            if not ev.final:
+                await self._start_early(text)
             self.timeline.record("speech", kind)
             self.trace.append({"t": round(s.clock.now(), 3), "user": text[-200:]})
             if verdict == "tail":
@@ -1225,6 +1281,7 @@ class LiveAgent:
             self.trace.append({"t": round(s.clock.now(), 3), "vad": "start" if ev.active else "end"})
             if ev.active:
                 self.user_text = ""
+                self.early.reset()
                 self.heard_stop = False
                 self.echo_turn = False
                 self.speech_start_t = s.clock.now()
@@ -1282,6 +1339,84 @@ class LiveAgent:
             self.metrics.interrupts += 1
             self.trace.append({"t": round(s.clock.now(), 3), "barge_in": True})
             await s.emit("live.activity", who="agent", active=False, interrupted=True)
+
+    def _match_early(self, clause: str) -> instant.Intent | None:
+        try:
+            return instant.match(clause, platform=self.s.platform)
+        except instant.InstantError:
+            return None
+
+    def _other_audio(self) -> bool | None:
+        """Is another app playing through the speakers? None: not known."""
+        return (getattr(self.s, "state", None) or {}).get("audio_playing")
+
+    def _may_start_early(self) -> bool:
+        """Only with a model that leaves the acting to the planner, only when
+        nothing else on this computer is talking, and never while a yes is
+        being waited for."""
+        return (
+            getattr(self.backend, "early_clauses", False) is True
+            and not (self.closed or self.heard_stop or self.echo_turn)
+            and self.stream_state == StreamState.STREAMING
+            and self._other_audio() is False
+        )
+
+    async def _start_early(self, heard: str) -> None:
+        """Run the clauses of an unfinished sentence that are finished
+        themselves, on the same path as a tool call: the same lease, so
+        talking over it or "stop" ends it, the same turn and the same gate."""
+        if not self._may_start_early():
+            return
+        for clause in self.early.feed(heard):
+            self._early_calls += 1
+            call = f"early-{self._early_calls}"
+            await self._handle_event(LiveEvent("tool_call", call_id=call, name="early", args={"clause": clause}))
+
+    async def tool_early(self, clause: str) -> dict:
+        frame, intent = self.s.ring.newest(), self._match_early(clause)
+        if frame is None or intent is None:
+            return {"ok": False, "error": "no screen yet"}
+        lines = instant.plan(intent, frame.width, frame.height, None)
+        async with self.act_lock:
+            checkpoint()
+            self.s.no_questions = True  # a line that needs a yes waits for the whole request
+            try:
+                out = await self.s.live_act(lines)
+            finally:
+                self.s.no_questions = False
+        if any(act_failed(line) for line in out):
+            return {"ok": False, "error": "; ".join(out)[:200]}
+        self.early_done.append(clause)
+        self.last_act_t = self.s.clock.now()
+        return {"ok": True}
+
+    async def announce_approval(self, what: str) -> None:
+        """Let the voice say that a step waits for a click. Nothing it hears
+        back counts: only the card on screen approves."""
+        tell = getattr(self.backend, "waiting_for_approval", None)
+        if tell is not None and not self.closed:
+            try:
+                await tell(what)
+            except Exception as exc:
+                self.metrics.errors.append(f"approval note: {type(exc).__name__}")
+
+    async def _really_the_user(self, text: str) -> bool:
+        """Another app is playing sound through the speakers: a video or a
+        caller may have said this. It starts only with a click."""
+        s = self.s
+        if self._other_audio() is not True:
+            return True
+        await self.enter_safety_pause(reason="confirm")
+        yes = None
+        try:
+            await s.label("Waiting for you")
+            yes = await s.ask_to_start(
+                f'Heard while other audio was playing: "{" ".join(text.split())[:200]}". Start it?'
+            )
+        finally:
+            await self.exit_safety_pause(approved=yes is True)
+            await s.label("Listening")
+        return yes is True
 
     async def _heard_echo(self, text: str) -> None:
         """A final user transcript that is Glide's own recent words: not
@@ -1385,6 +1520,7 @@ class LiveAgent:
             "say": self.tool_say,
             "task": self.tool_task,
             "draw": self.tool_draw,
+            "early": self.tool_early,
         }.get(ev.name)
         task = asyncio.current_task()
         try:
@@ -1462,6 +1598,8 @@ class LiveAgent:
             self._answered[ev.call_id] = result
             while len(self._answered) > 64:
                 self._answered.pop(next(iter(self._answered)))
+        if ev.name == "early":
+            return  # Glide started it, not the model
         try:
             await self.backend.send_tool_result(ev.call_id, ev.name, result)
         except Exception as exc:
@@ -1700,7 +1838,7 @@ class LiveAgent:
         await self.s.emit("say", text=text[:300])
         return {"ok": True}
 
-    async def tool_task(self, op: str = "status", text: str = "") -> dict:
+    async def tool_task(self, op: str = "status", text: str = "", context: str = "") -> dict:
         s = self.s
         if op in ("delegate", "add"):
             if op == "delegate" and not text.strip():
@@ -1723,9 +1861,15 @@ class LiveAgent:
                 if call_epoch < self.epoch:
                     return {"ok": False, "error": QUEUED_AFTER_CONFIRM}
                 if op == "delegate":
+                    if not await self._really_the_user(text):
+                        return {"ok": False, "error": NOT_CLICKED}
+                    if self.early_done:
+                        done, self.early_done = "; ".join(self.early_done), []
+                        context += f" Already done while the user was still talking: {done}. Do not do it again."
                     try:
                         # The live model wrote this text: never a user task for memory.
-                        t = await s.start(text, user=False)
+                        more = {"context": context.strip()} if context.strip() else {}
+                        t = await s.start(text, user=False, **more)
                     except ValueError as exc:
                         return {"ok": False, "error": str(exc)}
                     self._delegate = s.job
@@ -1810,7 +1954,7 @@ class LiveAgent:
             "audio_s": round(m.audio_s, 1),
             "tool_calls": self._completed,
             "usage": json.loads(json.dumps(m.usage.__dict__)),
-            "cost_usd": round(m.usage.cost(self.backend.model) + mins * PER_MINUTE.get(self.backend.model, 0.0), 5),
+            "cost_usd": round(self.cost_usd(), 5),
             "resolver": dict(self.resolver.stats),
             "decisions": m.decisions,
             "interrupts": m.interrupts,

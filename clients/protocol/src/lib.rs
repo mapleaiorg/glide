@@ -68,6 +68,8 @@ pub mod ev {
     pub const LIVE_STATE: &str = "live.state";
     pub const LIVE_TRANSCRIPT: &str = "live.transcript";
     pub const LIVE_ACTIVITY: &str = "live.activity";
+    /// What Live costs so far. Only clients with Live show it.
+    pub const LIVE_COST: &str = "live.cost";
     pub const AX_QUERY: &str = "ax.query";
 }
 
@@ -93,7 +95,7 @@ pub const CLIENT_TO_BRAIN: [&str; 20] = [
     ev::ANSWER_INSERT,
     ev::DRAW_EVENT,
 ];
-pub const BRAIN_TO_CLIENT: [&str; 20] = [
+pub const BRAIN_TO_CLIENT: [&str; 21] = [
     ev::SESSION_CREATED,
     ev::LABEL_UPDATED,
     ev::COMMANDS,
@@ -113,6 +115,7 @@ pub const BRAIN_TO_CLIENT: [&str; 20] = [
     ev::LIVE_STATE,
     ev::LIVE_TRANSCRIPT,
     ev::LIVE_ACTIVITY,
+    ev::LIVE_COST,
     ev::AX_QUERY,
 ];
 

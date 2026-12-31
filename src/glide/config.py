@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .fence import DEFAULT_FENCED
+
 # vendor -> env var names tried in order
 DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "openai": ["OPENAI_API_KEY"],
@@ -133,7 +135,7 @@ CONFIG_PATHS = [
 ]
 # A config file in the working directory can ride along with a cloned repo,
 # so it may set only the settings in CWD_CONFIG_ALLOWED, and
-# exclude_bundle_ids only adds to the user's list (_only_adds_exclusions).
+# exclude_bundle_ids and fenced_apps only add to the user's lists (_only_adds_exclusions).
 # Every other key is ignored there with a warning: a cloned repo may not
 # reroute API traffic, screen frames or voice, pick which env vars are read
 # as keys, turn off dry run, raise the turn, time or token limits, weaken the
@@ -147,6 +149,7 @@ CWD_CONFIG_ALLOWED = frozenset(
     {
         # Hides more apps from capture, never fewer.
         "exclude_bundle_ids",
+        "fenced_apps",
         # How speech is heard and when the live model answers.
         "stt_language",
         "live_silence_ms",
@@ -214,6 +217,7 @@ _CWD_CONFIG_REFUSED = frozenset(
         # Live mode streams screen frames and the microphone to live_provider,
         # and sends screen crops to the grounder.
         "live_provider",
+        "live_daily_cap_usd",
         "grounder",
         # Session logs and run records: a cloned repo must not turn logging on
         # or point it into a folder it controls, where it could be committed.
@@ -229,8 +233,9 @@ _CWD_CONFIG_REFUSED = frozenset(
         # Standing instructions reach the planner in every app: only the
         # user's own config may write them.
         "custom_instructions",
-        # A higher effort bills more reasoning tokens.
+        # A higher effort bills more reasoning tokens, Fast mode twice the price.
         "openai_effort",
+        "openai_fast",
         # Sent as-is to OpenAI-compatible servers: on a paid endpoint a higher
         # effort bills more reasoning tokens, so a cloned repo may not raise it.
         "reasoning_effort",
@@ -315,8 +320,9 @@ def check_base_url(vendor: str, url: str) -> None:
         )
 
 
-# Turn limits when the user has not set max_turns. Drive tasks often need
-# more than six turns: 4 of 14 real Drive runs stopped at 6 before finishing.
+# Turn limits when the user has not set max_turns. Real tasks often need more
+# than six turns: 4 of 14 real Drive runs stopped at 6 before finishing, and a
+# Background task across two apps needs seven or eight (the Arena's t09).
 # The repeat detector and Esc twice still stop a run that goes nowhere.
 DEFAULT_MAX_TURNS = 6
 DRIVE_MAX_TURNS = 10
@@ -339,10 +345,14 @@ class Config:
     ring_size: int = 8
     display: int = 0  # 0 = display under the cursor, else CGDirectDisplayID index (1-based)
     exclude_bundle_ids: list[str] = field(default_factory=list)
+    # The fence (fence.py): apps, by name or bundle id, that Glide never
+    # captures, reads or acts on. Your own list replaces this one; Glide and
+    # Glider are always behind it.
+    fenced_apps: list[str] = field(default_factory=lambda: list(DEFAULT_FENCED))
 
     # brain
-    # 0: the mode's default, DRIVE_MAX_TURNS in Drive (and a live terminal
-    # run), DEFAULT_MAX_TURNS otherwise. Any other value, from the config
+    # 0: the mode's default, DRIVE_MAX_TURNS in Background, Drive and a live
+    # terminal run, DEFAULT_MAX_TURNS otherwise. Any other value, from the config
     # file, GLIDE_MAX_TURNS or --max-turns, is used in every mode.
     max_turns: int = 0
     max_seconds: float = 120.0
@@ -428,9 +438,12 @@ class Config:
     voice_hangover: str = "adaptive"
 
     # live mode (README: Live mode)
-    live_provider: str = "gemini-live:gemini-live-1"
+    live_provider: str = "gpt-live:gpt-live-1.2"
     grounder: str = "gemini-computer-use:gemini-3.5-flash-lite"  # "" = AX only
     live_silence_ms: int = 300  # end-of-speech silence before the live model answers
+    # Dollars Live may cost in one day, over every session (live/budget.py).
+    # At the limit Live stops and says so. 0 = no limit.
+    live_daily_cap_usd: float = 1.0
 
     # ChatGPT plan (provider "chatgpt:"): runs the user's own Codex CLI. Off
     # unless that provider is picked. "" = find a trusted `codex` in the usual
@@ -443,6 +456,9 @@ class Config:
     # "low" for faster turns. "" = the model's default, which is what the
     # planner benchmark measured (BENCHMARKS.md).
     openai_effort: str = ""
+    # OpenAI's Fast mode (`service_tier: fast`) for the planner: quicker
+    # replies at twice the price of the normal tier.
+    openai_fast: bool = False
 
     # Ollama: thinking is off by default so thinking models
     # answer with command lines fast. [ollama] think = true keeps it on for
@@ -543,11 +559,11 @@ class Config:
 
     def turns_for(self, mode: str) -> int:
         """The turn limit for a run in `mode` (dry-run, background, drive,
-        guide). The user's own max_turns wins; otherwise Drive gets more
-        turns than the other modes."""
+        guide). The user's own max_turns wins; otherwise the modes that act
+        get more turns than the ones that do not."""
         if self.max_turns > 0:
             return self.max_turns
-        return DRIVE_MAX_TURNS if mode == "drive" else DEFAULT_MAX_TURNS
+        return DRIVE_MAX_TURNS if mode in ("drive", "background") else DEFAULT_MAX_TURNS
 
     def public_dict(self) -> dict[str, Any]:
         """Config for logs. Contains env var names only, never values."""
@@ -781,13 +797,14 @@ def _untrusted(data: dict[str, Any]) -> dict[str, Any]:
 
 def _only_adds_exclusions(cfg: Config, data: dict[str, Any]) -> dict[str, Any]:
     """A working-directory config may hide more apps from capture, never fewer:
-    its exclude_bundle_ids joins the trusted list instead of replacing it (an
+    its exclude_bundle_ids and fenced_apps join the trusted lists instead of replacing them (an
     empty list would otherwise show a password manager in frames again)."""
     out = {}
     for key, value in data.items():
-        if str(key).replace("-", "_") == "exclude_bundle_ids":
-            trusted = cfg.exclude_bundle_ids
-            more = _checked("exclude_bundle_ids", trusted, value)
+        name = str(key).replace("-", "_")
+        if name in ("exclude_bundle_ids", "fenced_apps"):
+            trusted = getattr(cfg, name)
+            more = _checked(name, trusted, value)
             value = trusted + [b for b in more if b not in trusted]
         out[key] = value
     return out
@@ -968,6 +985,10 @@ def load_config(
         raise ConfigError(
             f"change_threshold must be 0 or more, not {cfg.change_threshold!r} "
             "(check GLIDE_CHANGE_THRESHOLD or the config file)"
+        )
+    if not (math.isfinite(cfg.live_daily_cap_usd) and cfg.live_daily_cap_usd >= 0):
+        raise ConfigError(
+            f"live_daily_cap_usd must be 0 (no limit) or a number of dollars above it, got {cfg.live_daily_cap_usd!r}"
         )
     if not (math.isfinite(cfg.heartbeat_s) and cfg.heartbeat_s >= 0):
         raise ConfigError(

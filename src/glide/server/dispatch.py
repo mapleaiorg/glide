@@ -52,6 +52,7 @@ from ..redact import redact
 from ..typed_text import scrub as scrub_typed
 from ..platforms import resolve_platform
 from ..act.keys import normalize_key
+from ..safety import binding
 from ..safety.gate import (
     FLOOR_UNASKED_NOTE,
     MODIFIER_KEYS,
@@ -161,6 +162,30 @@ def _reported_name(name: str) -> str:
     return _unside(normalize_key(k) or k)
 
 
+RECHECK_S = 0.4  # after a yes, how long to wait for a newer look at the screen
+MAX_ASKS = 3  # a screen that keeps changing under the question is a no
+
+
+def on_screen(session, cmd):
+    """What an approval is about: the newest element table, and the control
+    `cmd` lands on as that table has it now."""
+    store = getattr(session, "elements", None)
+    table = store.latest if store is not None and getattr(session, "target_app", None) else None
+    if table is None:
+        return None
+    n = cmd.args.get("el") if cmd.verb in ELEMENT_REF_VERBS else None
+    return binding.evidence(table, table.get(n) if n is not None else None)
+
+
+async def newer_table(session, after=None):
+    """Wait briefly for an element table read after frame `after` (or after
+    the newest one)."""
+    store = getattr(session, "elements", None)
+    if store is not None and (table := store.latest) is not None:
+        seq = (table.frame_seq if after is None else after) + 1
+        await store.wait_for(seq, table.width, table.height, timeout=RECHECK_S)
+
+
 class WireGate(SafetyGate):
     def __init__(self, session, decider):
         self.s = session
@@ -184,6 +209,7 @@ class WireGate(SafetyGate):
             platform=getattr(session, "platform", None),
             fast_path=cfg.risk_fast_path,
             profile=getattr(cfg, "gate_profile", "main"),
+            fence=getattr(session, "fence", None),
         )
 
         self.held = session.held
@@ -247,7 +273,43 @@ class WireGate(SafetyGate):
 
     asked_cmd = None  # the last command the user was asked about
 
+    def in_front(self):
+        """Background input goes to the target app and nowhere else, so what
+        the user has in front does not matter there."""
+        s = self.s
+        target = getattr(s, "target_app", None)
+        if target and s.mode == "background":
+            return (target,)
+        names = (target, s.state.get("frontmost_app"), s.state.get("frontmost_bundle"))
+        return tuple(n for n in names if isinstance(n, str))
+
+    acted_seq = None  # the newest frame when the last action line went out, set by the brain
+
     async def ask(self, cmd, verdict):
+        """Ask the user, and hold the yes to what they saw: when a recipient,
+        a price or the control itself changed while they decided, the yes is
+        void and they are asked again with the change named."""
+        if getattr(self.s, "no_questions", False):
+            return False  # started on part of a sentence: a question would come out of nowhere
+        # What the agent itself just typed must be in the evidence first, or
+        # its own words landing would look like a change under the question.
+        acted = getattr(self, "acted_seq", None)
+        if acted is not None:
+            await newer_table(self.s, acted)
+        changed: list[str] = []
+        for _ in range(MAX_ASKS):
+            before = on_screen(self.s, cmd)
+            if not await WireGate.ask_once(self, cmd, verdict, before, changed):
+                return False
+            if before is not None:
+                # One more table after the yes, or none comes: nothing changed.
+                await newer_table(self.s)
+            changed = binding.changes(before, on_screen(self.s, cmd))
+            if not changed:
+                return True
+        return False
+
+    async def ask_once(self, cmd, verdict, before, changed):
         s = self.s
         self.asked_cmd = s.cmd_id
         key = uuid.uuid4().hex
@@ -273,9 +335,15 @@ class WireGate(SafetyGate):
         # asks even with confirmations off.
         if verdict.force and verdict.reason != target and not said:
             what += f" ({verdict.reason})"
+        if changed:
+            what = "Changed while you decided: " + "; ".join(changed) + ". " + what
+        elif about := list(binding.recipients(before))[:2]:
+            what += ": " + ", ".join(about)
         live = getattr(s, "live", None)
         if live is not None and hasattr(live, "enter_safety_pause"):
             await live.enter_safety_pause(reason="confirm")
+            # Never typed text: it may be a password.
+            await live.announce_approval("typing into a field" if cmd.verb == "type" else what)
         approved = None
         try:
             approved = await s.request(
@@ -699,6 +767,8 @@ RECOVERY_HINTS = {
     "position instead, and check on the screenshot that it is highlighted before you copy, move or open it.",
     "system_prompt_in_front": "a macOS permission prompt is in front of the app, and nothing was pressed. Never "
     "answer it yourself: use say to tell the user what it asks and that they must answer it, then look again.",
+    "fenced_app": "that app is behind the user's fence: Glide never opens, reads or uses it. Do the job without "
+    "it, or tell the user with say that this part is theirs.",
     "background_focus": "focusing that element would bring its app to the front, which Background mode never "
     "does. Click it by its position, or type into it with type #N; for a password field, click it, then type "
     '(type "text", not type #N); if it really needs focus, say so with say and ask the user to switch to Drive '
@@ -1367,7 +1437,7 @@ class SessionBrain(Brain):
         brain's own words, never the client's."""
         state = self.executor.s.state
         out = []
-        shown = {k: v for k, v in state.items() if k not in ("ax_focus", "drive_consent")}
+        shown = {k: v for k, v in state.items() if k not in ("ax_focus", "drive_consent", "audio_playing")}
         if shown:
             out.append("Client state (untrusted): " + json.dumps(shown)[:1024])
         if state.get("page_unreadable") is True:
@@ -2003,8 +2073,11 @@ class SessionBrain(Brain):
                 # copy of the last two: the turn ends as stuck with its reason.
                 pass
             else:
+                fenced = self.gate.fence_check(cmd)
                 self.killswitch.trigger(
-                    timing.extra.get("stop_reason") or refusal_reason(cmd, error, timing.extra.get("deny_reason"))
+                    (fenced.reason if fenced else None)
+                    or timing.extra.get("stop_reason")
+                    or refusal_reason(cmd, error, timing.extra.get("deny_reason"))
                 )
         elif cmd.verb in ("note", "task"):
             await s.publish_tasks()

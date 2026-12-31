@@ -8844,7 +8844,7 @@ class Brain:
             if res.error is None:
                 self._last_mutating_cmd, self._changes_at_mutation = cmd, changes0
                 self._last_mutating_via = res.via
-                self._seq_at_mutation = seq0
+                self._seq_at_mutation = self.gate.acted_seq = seq0
                 if cmd.verb != "copy":
                     self._input_seq, self._input_client_t = seq0, res.posted_client_t
                 self._table_at_mutation = table_before
@@ -9480,6 +9480,7 @@ class Brain:
             self.gate.floor_new_turn()  # an address-bar shortcut counts only in its own turn
         self._plan_app = await self.front_bundle()
         self._plan_app_lost = False
+        self.gate.front_app = self._plan_app
         table = self.table
         if self._start_url is None and table is not None and isinstance(getattr(table, "elements", None), dict):
             # The page the run started on, from its first table (done_state.page_left);

@@ -76,7 +76,7 @@
           "live.start", "live.stop", "ax.result", "ax.elements", "memory.set", "answer.insert", "draw.event", "routines.set",
           "session.created", "computer.label.updated", "computer.commands", "computer.safety.started",
           "computer.safety.finished", "confirm.request", "drive.request", "drive.answered", "drive.task", "ink.draw", "say", "say.partial", "task.updated", "clock.report", "model.call", "error",
-          "live.state", "live.transcript", "live.activity", "ax.query"
+          "live.state", "live.transcript", "live.activity", "live.cost", "ax.query"
         ]},
         "id": {"type": "string", "minLength": 1, "maxLength": 128},
         "session": {"type": ["string", "null"], "maxLength": 128},
@@ -120,6 +120,7 @@
         {"if": {"properties": {"type": {"const": "live.state"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveState"}}}},
         {"if": {"properties": {"type": {"const": "live.transcript"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveTranscript"}}}},
         {"if": {"properties": {"type": {"const": "live.activity"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveActivity"}}}},
+        {"if": {"properties": {"type": {"const": "live.cost"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/LiveCost"}}}},
         {"if": {"properties": {"type": {"const": "ax.query"}}}, "then": {"$ref": "#/$defs/BrainEnvelope", "properties": {"data": {"$ref": "#/$defs/AXQuery"}}}}
       ]
     },
@@ -155,6 +156,7 @@
         "confirmations": {"type": "boolean"},
         "platform": {"enum": ["macos", "windows", "linux"], "description": "The keyboard the planner writes for: ctrl shortcuts on windows and linux, cmd on macos. Absent: the brain assumes its own OS."},
         "app_notes": {"type": "boolean"},
+        "fenced_apps": {"type": "array", "maxItems": 64, "items": {"type": "string", "minLength": 1, "maxLength": 128}, "description": "The user's fence: apps, by name or bundle id, that Glide never captures, reads or acts on. From the app that started the brain it is the whole list; from any other client it only adds to the brain's own. Glide itself is always behind it. Absent: the brain's own list. The client keeps the fence too: it leaves these apps out of frames and element tables and refuses to open or act on them with error fenced_app."},
         "owner_nonce": {"type": "string", "pattern": "^[A-Za-z0-9]{32,128}$", "description": "Fresh per session, from the app that started the brain only."},
         "owner_proof": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "hex HMAC-SHA256(owner token, \"glide owner app\\n\" + owner_nonce). The token itself is never sent."}
       },
@@ -308,7 +310,9 @@
                      "properties": {"role": {"type": "string"}, "title": {"type": "string"}, "context": {"type": "string"}, "after_cmd": {"type": "string", "description": "cmd_id of the last command the client had run when it read this focus; the brain ignores a focus read that a later focus-moving command may have made stale."}, "bundle": {"type": "string", "maxLength": 255, "description": "Bundle id of the app this focus was read in (clients with the focus.bundle capability). The brain counts the report only while it matches keys_bundle: the report that first names a new front app may carry a read of the app before."}}},
         "keys_bundle": {"type": "string", "maxLength": 255, "description": "Bundle id of the app a key line would go to now (clients with the focus.bundle capability): in Background mode the app last acted on, which may be behind. The brain counts ax_focus only while its bundle matches this."},
         "frames_held": {"type": "string", "maxLength": 200, "description": "Present while the client has held every frame for about 2 s because it cannot hide a password field or has no Accessibility access, or (Linux and Windows clients, from the first capture that finds none) while the Private-mode target has no window on screen: the reason. The brain starts no turn and Live acts on nothing until it is gone and a newer frame arrives."},
-        "frames_held_since": {"type": "number", "description": "Session clock time the hold began."}
+        "frames_held_since": {"type": "number", "description": "Session clock time the hold began."},
+        "page_unreadable": {"type": "boolean", "description": "true while frames go out from a page that shows its content to no Accessibility reader: the planner works from the pixels. Absent otherwise."},
+        "audio_playing": {"type": "boolean", "description": "true: another app is playing sound through this computer's speakers, so a voice may be a video or a caller and not the user. A spoken Live request then starts only after a click, and no part of a sentence runs early. false: nothing else plays, or only into headphones. Absent: the client cannot tell."}
       },
       "examples": [{"held": [], "frontmost_app": null, "pointer": {"x": 600, "y": 400}}]
     },
@@ -633,6 +637,17 @@
       "type": "object", "required": ["role", "text"], "additionalProperties": false,
       "properties": {"role": {"enum": ["user", "agent"]}, "text": {"type": "string"}, "final": {"type": "boolean"}},
       "examples": [{"role": "agent", "text": "Opening the search field", "final": false}]
+    },
+    "LiveCost": {
+      "x-events": ["live.cost"], "x-direction": "brain-to-client", "x-swift": "LiveCost",
+      "description": "Sent every few seconds while Live is on: what this session and today cost so far. At cap_usd Live stops with a live.state error that says so. cap_usd 0: no limit.",
+      "type": "object", "required": ["session_usd", "today_usd", "cap_usd"], "additionalProperties": false,
+      "properties": {
+        "session_usd": {"type": "number", "minimum": 0},
+        "today_usd": {"type": "number", "minimum": 0},
+        "cap_usd": {"type": "number", "minimum": 0}
+      },
+      "examples": [{"session_usd": 0.0125, "today_usd": 0.21, "cap_usd": 1}]
     },
     "LiveActivity": {
       "x-events": ["live.activity"], "x-direction": "brain-to-client", "x-swift": "LiveActivity",
