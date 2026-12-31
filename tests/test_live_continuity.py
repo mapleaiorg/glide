@@ -227,8 +227,8 @@ def test_audio_failure_revokes_authority_and_disconnects():
         a.backend.send_audio = AsyncMock(side_effect=OSError("offline"))
         stopped = asyncio.Event()
 
-        async def disconnect(disconnected):
-            assert disconnected
+        async def disconnect(disconnected, reason):
+            assert disconnected and "audio" in reason
             await a.close()
             stopped.set()
 
@@ -237,8 +237,9 @@ def test_audio_failure_revokes_authority_and_disconnects():
         a.feed_audio(b"xx")
         await asyncio.wait_for(stopped.wait(), timeout=1)
         assert a.closed
+        await asyncio.sleep(0)  # the audio pump itself returns after it asked for the stop
         assert all(t.done() for t in a.loops)
-        assert "OSError" in a.metrics.errors
+        assert a.metrics.errors == ["audio: OSError: offline"]
         a.s.live_stop.assert_awaited_once()
 
     asyncio.run(run())

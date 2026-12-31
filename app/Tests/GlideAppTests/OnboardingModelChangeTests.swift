@@ -1,4 +1,5 @@
 import Foundation
+import GlideClient
 import GlideCore
 import Testing
 @testable import GlideApp

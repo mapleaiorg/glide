@@ -30,4 +30,5 @@ func tasksKeepTheirStatusWithTheMicClosed(label: BuddyState) {
     #expect(!closed.isActive)
     #expect(open.displayLabel == .listening)
     #expect(open.isActive)
+    #expect(open.displayLabel == .listening)
 }

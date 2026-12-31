@@ -1,5 +1,6 @@
 //! The closed set of desktop voice actions. The caller handles language
-//! normalization, browser-scoped phrases and explicit URLs before this step.
+//! normalization, browser-scoped phrases, explicit URLs and everything that
+//! opens or switches to a name before this step.
 //! Anything ambiguous returns None and stays on the normal planner path.
 use glide_lines::{commands::MAX_TYPE_CHARS, keys::parse_combo};
 use glide_pycompat::{
@@ -10,6 +11,8 @@ use glide_pycompat::{
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
+/// Words as the user wrote them. The phrases below are matched on lowered
+/// text instead: ignoring case there would also accept "ſcroll" and "zoom ın".
 fn pattern(s: &str) -> PyRe {
     PyRe::new(
         s,
@@ -21,25 +24,25 @@ fn pattern(s: &str) -> PyRe {
 }
 
 static SCROLL: LazyLock<PyRe> = LazyLock::new(|| {
-    pattern(
+    PyRe::plain(
         r"^scroll\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3})(?:\s+(?:times|notches|steps|lines))?|\s+(a\s+(?:little\s+)?bit|a\s+little|a\s+lot|more))?$",
     )
 });
 static PAGES: LazyLock<PyRe> = LazyLock::new(|| {
-    pattern(
+    PyRe::plain(
         r"^(?:scroll|go|move)\s+(up|down)\s+(?:by\s+)?(?:(half)\s+(?:a\s+|of\s+a\s+)?|(a|one|two|three|four|five|\d{1,2})\s+(?:full\s+|whole\s+|entire\s+)?)(?:page|screen)s?$",
     )
 });
-static PAGE_KEY: LazyLock<PyRe> = LazyLock::new(|| pattern(r"^page\s+(up|down)$"));
+static PAGE_KEY: LazyLock<PyRe> = LazyLock::new(|| PyRe::plain(r"^page\s+(up|down)$"));
 static ANOTHER: LazyLock<PyRe> =
-    LazyLock::new(|| pattern(r"^(?:another|one\s+more|next)\s+(?:full\s+)?(?:page|screen)$|^another(?:\s+one)?$"));
+    LazyLock::new(|| PyRe::plain(r"^(?:another|one\s+more|next)\s+(?:full\s+)?(?:page|screen)$|^another(?:\s+one)?$"));
 static TAB: LazyLock<PyRe> =
-    LazyLock::new(|| pattern(r"^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s+tab$"));
-static ZOOM: LazyLock<PyRe> = LazyLock::new(|| pattern(r"^zoom\s+(in|out)$"));
+    LazyLock::new(|| PyRe::plain(r"^(?:(?:go|switch)\s+to\s+)?(?:the\s+)?(next|previous|prev)\s+tab$"));
+static ZOOM: LazyLock<PyRe> = LazyLock::new(|| PyRe::plain(r"^zoom\s+(in|out)$"));
 static CLICK: LazyLock<PyRe> =
-    LazyLock::new(|| pattern(r"^(?:(double|right)[\s-]+)?click(?:\s+(?:here|there|it|that))?$"));
+    LazyLock::new(|| PyRe::plain(r"^(?:(double|right)[\s-]+)?click(?:\s+(?:here|there|it|that))?$"));
 static REPEAT: LazyLock<PyRe> = LazyLock::new(|| {
-    pattern(
+    PyRe::plain(
         r"^(?:(again|once\s+more|one\s+more\s+time|keep\s+going|keep\s+scrolling|scroll\s+more|more)|((?:a\s+)?(?:little|tiny|bit|wee)(?:\s+bit)?\s+more))$",
     )
 });
@@ -47,10 +50,6 @@ static TASK: LazyLock<PyRe> = LazyLock::new(|| {
     pattern(r"\b(and|then|in|into|on|onto|to|with|for|from|at|about|after|before|until|so|that|which|if)\b|[,;:!?]")
 });
 static ARTICLE: LazyLock<PyRe> = LazyLock::new(|| pattern(r"^(a|an|the|my|some|this|that|new)\b"));
-static NAME: LazyLock<PyRe> = LazyLock::new(|| PyRe::plain(r"^[\w .'&+~/-]+$"));
-static PREFIX: LazyLock<PyRe> = LazyLock::new(|| pattern(r"^(the|my)\s+"));
-static APP: LazyLock<PyRe> = LazyLock::new(|| pattern(r"\s(app|application)$"));
-static FOLDER: LazyLock<PyRe> = LazyLock::new(|| pattern(r"\sfolder$"));
 static THE: LazyLock<PyRe> = LazyLock::new(|| pattern(r"^the\s+"));
 static KEY: LazyLock<PyRe> = LazyLock::new(|| pattern(r"\s(keys?)$"));
 
@@ -86,22 +85,6 @@ pub fn recognize(
         };
         return (!body.is_empty() && len(body) <= MAX_TYPE_CHARS && is_printable(body))
             .then(|| json!({"kind":"type","text":body}));
-    }
-    if verb == "open" && !rest.is_empty() {
-        let name = remove(&FOLDER, &remove(&APP, &remove(&PREFIX, rest)));
-        if name.is_empty()
-            || len(&name) > 60
-            || split(&name).len() > 4
-            || !NAME.is_full(&name)
-            || ambiguous(&name)
-            || matches!(
-                lower(&name).as_str(),
-                "tab" | "window" | "it" | "this" | "that" | "up" | "a new tab" | "new tab"
-            )
-        {
-            return None;
-        }
-        return Some(json!({"kind":"open","text":name}));
     }
     if let Some(m) = SCROLL.match_(&low) {
         let direction = if group(&m, 1) == "down" { 1 } else { -1 };

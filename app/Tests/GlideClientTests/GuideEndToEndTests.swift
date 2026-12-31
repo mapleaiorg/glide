@@ -161,6 +161,7 @@ import UniformTypeIdentifiers
 
         // Spoken, through the fake TTS.
         #expect(speech.spoken == ["Type what you want to find in the search box at the top."])
+        #expect(overlay.model.bubble?.text == "Type what you want to find in the search box at the top.")
         // Two lines reached the client: the answer and the point, snapped to the field's element.
         let sent = lines.map(\.0)
         let n = try #require(entries.first { $0.info.id == "search-field" }?.info.n)

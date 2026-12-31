@@ -33,7 +33,7 @@ param(
   [ValidatePattern('^[0-9a-fA-F]{64}$')] [string] $PythonSha256 = "9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38",
   # A full Python of the same major.minor that runs pip (CI: actions/setup-python).
   [string] $HostPython = "python",
-  [string] $Version = "0.3.0",
+  [string] $Version = "0.6.0",
   [string] $WixVersion = "5.0.2"
 )
 
@@ -59,12 +59,20 @@ $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".c
 $PreviousRustFlags = $env:RUSTFLAGS
 try {
   $env:RUSTFLAGS = "-C target-feature=+crt-static --remap-path-prefix=$Root=glide --remap-path-prefix=$CargoHome=cargo"
-  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p glide-windows --bin glide-windows
+  # Cargo may put the release in a short CARGO_TARGET_DIR or a target-specific
+  # subfolder. Only stage the executable this build reported.
+  $Client = @(
+    cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p glide-windows --bin glide-windows --message-format=json-render-diagnostics |
+      ForEach-Object { $_ | ConvertFrom-Json } |
+      Where-Object { $_.reason -eq "compiler-artifact" -and $_.target.name -eq "glide-windows" -and $_.executable } |
+      Select-Object -ExpandProperty executable
+  )
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {
   $env:RUSTFLAGS = $PreviousRustFlags
 }
-Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\glide-windows.exe") -Destination (Join-Path $Stage "bin")
+if ($Client.Count -ne 1) { throw "cargo did not report exactly one glide-windows executable" }
+Copy-Item -LiteralPath $Client[0] -Destination (Join-Path $Stage "bin")
 & $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") imports (Join-Path $Stage "bin\glide-windows.exe")
 if ($LASTEXITCODE -ne 0) { throw "the client needs a Visual C++ runtime DLL (see above)" }
 
@@ -186,6 +194,21 @@ if ($LASTEXITCODE -ne 0) { throw "pip install of the brain failed" }
 if ($LASTEXITCODE -ne 0) { throw "Rust engine build failed" }
 & $Python -I -B -c "from glide.native import engine; assert engine is not None"
 if ($LASTEXITCODE -ne 0) { throw "the bundled Rust engine did not load" }
+# bin\glide.exe and bin\glide-brain.exe, the commands on PATH (public
+# #2555, #1105): the console-script launchers pip writes, for glide.cli
+# and for glide-brain.py (its serve command), pointed at the bundled Python
+# relative to themselves (make_launcher.py). They hand the command line on as
+# typed, so cmd.exe never parses the arguments a second time: a .cmd with %*
+# ran whatever followed an unquoted & | < > or ^. The launcher is pip's own
+# vendored t64.exe, so pip is the one pinned with its hash in
+# build-pip-lock.txt, not the host Python's ensurepip copy, and check_msi.py
+# checks each launcher's t64.exe part against its SHA-256.
+& $Pip @Common --require-hashes --only-binary ":all:" --index-url "https://pypi.org/simple" -r (Join-Path $Here "build-pip-lock.txt")
+if ($LASTEXITCODE -ne 0) { throw "pip could not install the pinned pip into the build venv" }
+& $Pip -I (Join-Path $Here "make_launcher.py") (Join-Path $Stage "bin")
+if ($LASTEXITCODE -ne 0) { throw "could not write bin\glide.exe and bin\glide-brain.exe" }
+& $HostPython -I (Join-Path $Root "scripts\ci\check_msi.py") launchers (Join-Path $Stage "bin\glide.exe") (Join-Path $Stage "bin\glide-brain.exe")
+if ($LASTEXITCODE -ne 0) { throw "a launcher is not the pinned pip's t64.exe (see above)" }
 Remove-Item -LiteralPath $BuildVenv -Recurse -Force
 # Strip this machine's paths, as the macOS DMG build does:
 # - direct_url.json records the checkout this was installed from (file:///...);
@@ -237,13 +260,18 @@ if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
 # What mcp needs of the pruned pywin32 (Job Objects for stdio child processes).
 & $Python -I -B -c "import pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('pywin32 ok')"
 if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
-# The launchers: glide.cmd (the Start menu entry) starts the brain through
-# glide-brain.cmd and asks for tasks; bin\glide-brain.cmd runs that one
-# from PATH, which holds only bin\ (public #1105). cmd.exe runs them, so no
-# new program ships. Written with CRLF line ends: cmd can miss a `goto` label
-# in a file with LF only, whatever the checkout's line ends are.
+# Both commands run the bundled brain from the stage, as they will from Program Files.
+foreach ($Command in @("glide.exe", "glide-brain.exe")) {
+  $Usage = & (Join-Path $Stage "bin\$Command") --help | Out-String
+  if ($LASTEXITCODE -ne 0 -or -not $Usage.Contains("usage")) { throw "bin\$Command --help failed: $Usage" }
+}
+# The Start menu entry: glide.cmd starts the brain through
+# bin\glide-brain.exe and asks for tasks. cmd.exe runs it, so no new program
+# ships for it (the two commands above are pip's own launchers). Written with
+# CRLF line ends: cmd can miss a `goto` label in a file with LF only, whatever
+# the checkout's line ends are.
 function Test-Ascii([string] $Text) { -not @($Text.ToCharArray() | Where-Object { [int] $_ -gt 127 }) }
-foreach ($Launcher in @("glide.cmd", "glide-brain.cmd", "bin\glide-brain.cmd")) {
+foreach ($Launcher in @("glide.cmd")) {
   $Text = [IO.File]::ReadAllText((Join-Path $Here $Launcher))
   if (-not (Test-Ascii $Text)) { throw "$Launcher must be ASCII" }
   [IO.File]::WriteAllText((Join-Path $Stage $Launcher), ($Text -replace "`r?`n", "`r`n"), [Text.Encoding]::ASCII)
@@ -271,7 +299,7 @@ $Own = @(Get-ChildItem -LiteralPath (Join-Path $Stage "bin") -Recurse -File) +
   @(Get-ChildItem -LiteralPath $SitePackages -Directory | Where-Object { $_.Name -eq "glide" -or $_.Name -like "maple_glide-*.dist-info" } |
     Get-ChildItem -Recurse -File) +
   @(Get-ChildItem -LiteralPath $SitePackages -File -Filter "_glide_engine*.pyd") +
-  @(Get-Item -LiteralPath (Join-Path $Stage "glide-brain.cmd"))
+  @(Get-Item -LiteralPath (Join-Path $Stage "glide.cmd"))
 if ($Own.Count -lt 3) { throw "the files to check for the cargo home were not found" }
 $Hits = @(Get-ChildItem -LiteralPath $Stage -Recurse -File | Select-String -SimpleMatch -Pattern $Needles -List) +
   @($Own | Select-String -SimpleMatch -Pattern $CargoNeedles -List)

@@ -13,6 +13,7 @@ Status words: **Done**, **In progress**, **Next**, **Planned**.
 Goal: a clean, credited baseline we can measure everything against.
 
 - [x] Fork Freefall at upstream `main` `67d3757` (after v0.3.0), MIT notices and full git history kept ([NOTICE.md](../NOTICE.md)).
+- [x] Merge upstream `main` `fa158a3` (v0.6.0, 30 Dec 2026) as a two-parent merge, keeping Glide's stricter rules: Dry-run by default, confirmations that cannot be turned off, and OpenAI's low-cost model as the default. What was left out is in [NOTICE.md](../NOTICE.md).
 - [x] Python brain suite green on Linux, apart from two environment-dependent tests that also fail on the untouched upstream.
 - [x] Rust workspace (clients and Rust brain) green.
 - [x] Build the Mac app with ad hoc signing and run `make test-macos` on Apple silicon.

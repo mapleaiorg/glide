@@ -3,7 +3,7 @@ rem Glide (the Start menu entry): start the bundled brain in its own window
 rem unless one already answers, then ask for tasks and run each one with the
 rem Windows client in its default mode, dry-run: nothing is clicked or typed.
 rem No program of its own: cmd.exe runs this, and the brain runs through
-rem glide-brain.cmd (python.exe -I -B).
+rem bin\glide-brain.exe (pip's launcher, python.exe -I -B).
 setlocal EnableExtensions DisableDelayedExpansion
 title Glide
 set "HERE=%~dp0"
@@ -25,7 +25,7 @@ rem the environment from elsewhere would make the client refuse every brain.
 set "GLIDE_OWNER_TOKEN="
 set "GLIDE_OWNER_BRAIN="
 if not exist "%CLIENT%" goto no_client
-"%CLIENT%" --fake >nul 2>&1
+"%CLIENT%" --fake 2>nul
 set "CODE=%errorlevel%"
 if "%CODE%"=="0" goto ready
 rem 3: another Glide's brain answers and serves only the Glide that
@@ -34,7 +34,7 @@ if "%CODE%"=="3" goto other_glide
 if not "%CODE%"=="1" goto client_failed
 rem No brain answers: start one, but only when its files are there. A brain
 rem that already answers needs none of them.
-set "MISSING=%HERE%glide-brain.cmd"
+set "MISSING=%HERE%bin\glide-brain.exe"
 if not exist "%MISSING%" goto missing
 set "MISSING=%HERE%brain\python\python.exe"
 if not exist "%MISSING%" goto missing
@@ -49,10 +49,10 @@ set "GLIDE_OWNER_BRAIN=ws://127.0.0.1:8765/v1/session"
 echo Starting the Glide brain in its own window...
 rem --only-named-hosted: a key in the environment alone never picks a hosted
 rem safety checker or speech-to-text (as the client's own brain start).
-start "Glide brain" /min "%HERE%glide-brain.cmd" --only-named-hosted
+start "Glide brain" /min "%HERE%bin\glide-brain.exe" --only-named-hosted
 for /l %%i in (1,1,60) do (
   timeout /t 1 /nobreak >nul
-  "%CLIENT%" --fake >nul 2>&1 && goto ready
+  "%CLIENT%" --fake 2>nul && goto ready
 )
 echo The brain did not answer within a minute. Open the "Glide brain"
 echo window on the taskbar to see why.
@@ -94,7 +94,7 @@ pause
 exit /b 1
 
 :ready
-echo Glide is ready. Esc twice stops a task.
+echo Connected to the Glide brain. Esc twice stops a task.
 echo The brain keeps running in its own window; close that window to stop it.
 echo.
 

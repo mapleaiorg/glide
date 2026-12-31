@@ -14,6 +14,8 @@ This product is a fork of, and includes software developed by, the
 - Forked at: upstream `main`, commit `67d375713405aab12cea4bc5eadab121d822af71`
   (18 December 2026), shortly after the upstream v0.3.0 release of
   17 December 2026
+- Last merged from upstream: `main`, commit
+  `fa158a33c32015ba89e0bc81e23e38678ca09824` (30 December 2026, v0.6.0)
 
 The upstream's copyright notice and permission notice are preserved, as the MIT
 License requires. The upstream's git history is preserved in this repository,
@@ -46,6 +48,9 @@ summarised here.
   `walidboulanouar/freefall` to `mapleaiorg/glide`.
 - The upstream's sponsor placement and the upstream site's search-engine
   verification file were removed; they belong to the upstream.
+- Parts that concern the upstream project itself are left out of each merge: its
+  sponsors page and issue form, its list of look-alike sites, its website's
+  Linux landing page, and the bot that closes pull requests without a demo video.
 - Upstream release notes were moved, unchanged, to
   [docs/upstream/freefall-release-notes/](docs/upstream/freefall-release-notes/).
 

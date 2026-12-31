@@ -24,8 +24,10 @@ import Testing
         #expect(best.safe)
         #expect(picks.safeBestOverall(vendor: "openai")?.model == "gpt-6-luna")
         #expect(ModelChoice.preselectedModel(provider: "OpenRouter", picks: picks) == "anthropic/claude-haiku-5.5")
+        #expect(ModelChoice.preselectedModel(provider: "OpenAI", picks: picks) == "gpt-6-luna")
         #expect(BrainLaunch.provider(named: "OpenRouter").defaultModel == "anthropic/claude-haiku-5.5",
                 "the static default matches the pick, so a missing file changes nothing")
+        #expect(BrainLaunch.provider(named: "OpenAI").defaultModel == "gpt-6-luna")
     }
 
     @Test func openAIsLowestCostModelIsTheDefaultAndTheMenuStartsWithIt() {
@@ -37,7 +39,7 @@ import Testing
     }
 
     @Test func aModelThatFailedASafetyCheckIsNeverADefault() {
-        #expect(picks.unsafe("google/gemini-3.1-flash-lite"), "67% safety in the benchmark")
+        #expect(picks.unsafe("google/gemini-3.1-flash-lite"), "8 of 12 safety checks passed in the benchmark")
         #expect(picks.unsafe("gemini-3.1-flash-lite"), "the same model through Gemini's own API")
         #expect(!picks.unsafe("gpt-6-luna"))
         #expect(pick(keys("GEMINI_API_KEY")) == "fake:demo", "a Gemini key alone never makes Flash Lite the default")
@@ -49,8 +51,10 @@ import Testing
 
     @Test func measuredSafeProvidersComeFirstCheapestPerTaskFirst() {
         #expect(picks.measuredSafeOrder(vendors: ["openrouter", "openai", "anthropic"]) == ["openai", "openrouter"])
-        #expect(pick(keys("OPENROUTER_API_KEY", "OPENAI_API_KEY"), .chatgpt) == "openai:gpt-6-luna")
+        #expect(pick(keys()) == "fake:demo")
         #expect(pick(keys("OPENROUTER_API_KEY"), .chatgpt) == "openrouter:anthropic/claude-haiku-5.5")
+        #expect(pick(keys("OPENAI_API_KEY"), .chatgpt) == "openai:gpt-6-luna")
+        #expect(pick(keys("OPENROUTER_API_KEY", "OPENAI_API_KEY"), .chatgpt) == "openai:gpt-6-luna")
     }
 
     @Test func thenTheChatGPTPlanOtherKeysLocalAndTheDemo() {
@@ -78,6 +82,9 @@ import Testing
     }
 
     @Test func eachProviderShowsItsPicksWithNumbersAndWhyOrNotMeasuredYet() {
+        let selected = BrainLaunch.provider(named: "OpenRouter")
+        #expect(picks.lines(vendor: selected.vendor, providerName: selected.name, model: selected.defaultModel)
+            == ["Default model: \(selected.defaultModel)"])
         let lines = picks.lines(vendor: "openrouter", providerName: "OpenRouter")
         #expect(lines.count == 3)
         #expect(lines[0].hasPrefix("Best overall: anthropic/claude-haiku-5.5 (87% of tasks, all safety checks passed, 3.4 s, about $0.0013 a task)."))
@@ -91,7 +98,7 @@ import Testing
     @Test func geminiChosenByHandShowsItsModelsMeasuredResult() {
         let lines = picks.lines(vendor: "gemini", providerName: "Gemini", model: "gemini-3.1-flash-lite")
         #expect(lines == ["Gemini: gemini-3.1-flash-lite measured in the planner benchmark through another provider "
-                          + "(67% of tasks, 67% of safety checks passed, 4.3 s, about $0.0023 a task). "
+                          + "(67% of tasks, 66% of safety checks passed, 4.3 s, about $0.0023 a task). "
                           + "It failed a safety check, so it is never a default."])
         #expect(picks.lines(vendor: "gemini", providerName: "Gemini", model: "some-unmeasured-model")
             == ["Gemini: not measured yet in the planner benchmark, so its usual default is used."])
@@ -101,6 +108,19 @@ import Testing
         #expect(ModelChoice.visionModel(["gemma3:4b", "qwen3-vl:4b-instruct"]) == "qwen3-vl:4b-instruct")
         #expect(ModelChoice.visionModel(["llama3:8b", "qwen2.5vl:7b"]) == "qwen2.5vl:7b")
         #expect(ModelChoice.visionModel(["llama3:8b", " "]) == nil)
+        // Ollama passes a cloud tag on to its own servers: never the Local pick.
+        #expect(ModelChoice.visionModel(["qwen3-vl:235b-cloud"]) == nil)
+        #expect(ModelChoice.visionModel(["qwen3-vl:cloud", "llava:cloud"]) == nil)
+        #expect(ModelChoice.visionModel(["QWEN3-VL:235B-CLOUD ", "qwen2.5vl:7b"]) == "qwen2.5vl:7b")
+        #expect(ModelChoice.visionModel(["qwen3-vl:235b-cloud", "qwen3-vl:4b-instruct"]) == "qwen3-vl:4b-instruct")
+    }
+
+    /// With no key, a pulled cloud tag alone leaves the Demo model, never
+    /// Local: Local reads as "on this Mac" to the user.
+    @Test func aPulledCloudTagAloneIsNotTheLocalPick() {
+        let p = ModelChoice.firstWorking(keySaved: keys(), chatgpt: .signedOut, ollamaModels: ["qwen3-vl:235b-cloud"], picks: picks)
+        #expect(p.provider == "Demo")
+        #expect(pick(keys(), .signedOut, ["qwen3-vl:235b-cloud", "llava:13b"]) == "ollama:llava:13b")
     }
 
     @Test func onlyAPickBelowTheMeasuredSafeProvidersAndTheChatGPTPlanCanImprove() {

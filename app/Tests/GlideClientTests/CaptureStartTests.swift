@@ -17,7 +17,7 @@ import GlideCore
         var errors: [ErrorEvent] = []
         var logs: [String] = []
         session.events.error = { errors.append($0) }
-        session.events.log = { logs.append($0) }
+        session.events.log = { logs.append($0.text) }
         let refused = NSError(domain: "Glide", code: 2, userInfo: [NSLocalizedDescriptionKey: "PrivateTestTarget"])
         session.captureStartFailed(source, error: refused, permitted: false)
         session.captureStartFailed(source, error: refused, permitted: false)

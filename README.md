@@ -174,6 +174,8 @@ For the command line only, grant Screen Recording, Accessibility and Input Monit
 glide doctor
 ```
 
+For a local Ollama model, `doctor` also tells you when the server lists other models but omits your configured model. Use `ollama list` to check the model name and tag.
+
 Dry run on your real screen. It prints the commands and the OS events they would cause, and injects nothing:
 
 ```bash
@@ -229,6 +231,7 @@ glide notes remove Mail                                             # or: glide 
 Live mode keeps one realtime multimodal model connected: it hears you continuously, sees the screen as it changes (about one frame per second while you talk, fewer when idle) and acts through tool calls while you are still speaking. It is separate from the `--live` flag, which only turns off dry-run.
 
 - **Tools.** `act` runs command lines, `find` resolves a described target from the target app's accessibility tree first and falls back to a grounding model, `check` asks the decision model whether something is done, `say` shows text in the speech bubble, and `task` hands longer multi-step work to the regular planner.
+- **Missed audio.** Live warns you if it drops microphone audio because the connection can't keep up. Check what ran before repeating a request. `glide bench live` records the number of dropped chunks in the run notes.
 - **Same safety.** Every action goes through the same gate as the rest of Glide: confirmation for sends, deletes, payments and credentials, the Dry-run, Background and Drive modes, and Esc twice. Raw coordinates are only accepted near something `find` returned.
 - **Privacy.** Live streams your voice and the whole screen to the Live model while it is on. In Private mode only the app you pick is captured and read: accessibility lookups read that app only and anything outside its windows is masked out of the frames. Password field values are never read in either mode.
 - **Providers.** `live_provider` in `glide.toml`: `gemini-live:<model>` (default) or `openai-realtime:<model>`. `qwen:<model>` (Qwen Omni realtime) is experimental and untested: the CLI can use it, the app never offers it. `fake:fixture` runs offline for tests.
@@ -339,7 +342,7 @@ Claude Code:
 claude mcp add glide -- glide mcp
 ```
 
-Codex (`~/.codex/config.toml`):
+Codex (your user-level `config.toml`):
 
 ```toml
 [mcp_servers.glide]
@@ -393,7 +396,7 @@ Use `glide run --profile FILE` to enforce session mode, provider restrictions an
 | `gemini:<model>` | Google Gemini, streamed |
 | `gemini-live:<model>` | Gemini Live API (audio and frames in) |
 | `gemini-computer-use:<model>` | Gemini Computer Use, actions converted to commands |
-| `openrouter:<model id>` | any model on OpenRouter, e.g. `openrouter:anthropic/claude-haiku-5.5` |
+| `openrouter:<model id>` | any model on OpenRouter, e.g. `openrouter:anthropic/claude-haiku-5.5` (default), or Claude Fable 5.2, Claude Opus 5.6, GPT-6.3 Astra, GPT-6 Luna |
 | `deepseek:<model>` | DeepSeek Chat Completions, streamed with thinking off, e.g. `deepseek:deepseek-flash` (`deepseek-v4-pro` cannot read images) |
 | `ollama:<model>`, `lmstudio:<model>`, `vllm:<model>`, `openai-compatible:<model>` | local or self-hosted servers |
 | `chatgpt:` or `chatgpt:<model>` | your ChatGPT plan, no API key: runs the Codex CLI you installed and signed in with (`codex login`), locked down (no shell, apps, web search or MCP servers, read-only, ephemeral) to one tool that returns command lines. In the app: Settings > Models > Use my ChatGPT plan |
@@ -439,6 +442,8 @@ Speech-to-text (`--stt`) for push to talk: `openai:gpt-4o-mini-transcribe` by de
 | `whisper:turbo` | 1.1 GB | 99 languages, slow on Intel Macs |
 
 In the app, download and pick one in Settings > Voice. From the command line: `glide speech-model install parakeet:v3`, then `glide serve --stt parakeet:v3`. The speech engine (ONNX Runtime, about 121 MB) comes with Glide.dmg; a source install adds it when its Python is 3.12 or 3.13 (`make app`, or `pip install -e '.[local-stt]'`). Nothing installs Python packages later: Settings > Voice only downloads the model. While a model here is in use, your voice stays on this Mac and Live mode stays off. Files come from Hugging Face, pinned to a revision and checked by SHA-256; a copy already downloaded by Handy is reused. After that, transcription is offline. Parakeet and Canary are by NVIDIA (CC BY 4.0), Whisper by OpenAI; the ONNX files are by istupakov and onnx-community.
+
+Before downloading or copying a speech model, the installer checks whether the missing files fit on the destination drive. If space is short, it reports the minimum number of bytes to free. Replacing existing files may need additional temporary space.
 
 To remove a downloaded model, run `glide speech-model remove <model>`, for example `glide speech-model remove parakeet:v3`. If Windows says a file is in use, close the program using the model and retry. The command prints `missing` once the model folder is gone.
 
@@ -490,7 +495,7 @@ For models that use a 0–1000 grid, Guide scales each point of a pen or marker 
 
 ## What leaves your computer
 
-While Glide runs, it streams your screen to the model you pick, like other screen agents. The first time, one screen says so before any frame is sent: "Glide sends your screen, your voice and the text of the app you are using to <provider>, while it is running." You accept it once. While it is connected, the menu bar shows what goes where: "Screen → OpenAI" while it works for you, "Shared with OpenAI when you ask" while idle, and "OpenRouter (Google model)" when a router passes your request on.
+While Glide runs, it shares your whole screen by default with the model you pick (GPT-6 Luna by default), so it can work across apps, with a live indicator in the menu bar and on the overlay pill ("Whole screen" badge plus one-click Stop). Private mode (opt-in) sends only the windows of one app you pick (multi-app tasks need whole screen). The first time, one consent sheet names the active model and recipients before any frame is sent: "Glide sees your whole screen — not just one page or window — and sends screenshots to <provider/model> so it can work across apps." You confirm explicitly with "Share whole screen & keep going" (or switch to "Use Private mode (one app only)" or "Cancel"), once per provider/scope. While it is connected, the menu bar shows what goes where: "Whole screen → OpenAI" while it works for you, "Shared with OpenAI when you ask" while idle, and "OpenRouter (OpenAI model)" when a router passes your request on. The Python CLI (`glide run`) prompts for the same explicit whole-screen confirmation on first run per provider/model (kept in `~/.glide/cli-consent.json`, or pass `--accept-whole-screen` non-interactively). If you point Settings > Brain at another computer, that computer receives all of it first, so it is named too ("the brain at gpu-box.lan"), even when the model runs there.
 
 The Windows and Linux previews do the same in the terminal. A run with `--text` prints the hosted services the brain reports and waits for Enter before the first frame; `--yes` accepts on the command line. The answer is kept in `~/.glide/client-consent.json`, and a run that names a service you have not accepted asks again. A run without `--text` only checks the connection and sends no frame. `--fake` sends a test image, never your screen, and does not ask.
 
@@ -507,6 +512,8 @@ The Windows and Linux previews do the same in the terminal. A run with `--text` 
 | DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
 | OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
 
+Per-step verify reads the controls of the shared app after each action to check it worked. It may quote a field value back to the model, scrubbed, and never from a password or secret field.
+
 A local model keeps it all on your Mac. Settings > Privacy switches between the whole screen and Private mode.
 
 ## Safety
@@ -517,7 +524,8 @@ Glide acts for you and stays out of your way, and you can always stop it:
 - **Mandatory safety prompts.** Sending, deleting, purchases, payments, credentials, quitting and closing require confirmation when identified. Unattended clients decline prompts. Neither `--no-confirm` nor an old app preference can approve them.
 - **Esc twice stops everything.** Press it twice within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
 - **Your input wins.** In the CLI and in the app's Drive and Dry-run modes, moving the mouse or typing stops the agent. In Background mode you keep working in other apps while it acts, and Esc twice still stops it. With a gamepad, head pointer or other assistive pointer, set Settings > Safety > Pointer tolerance to Assistive: pointer drift no longer counts as taking over, while a deliberate move, a click or a key still does.
-- **Passwords stay out.** Password and secure field values are never read or sent.
+- **Passwords stay out.** Password and secure field values are never read or sent. The Mac app and the Windows and Linux X11 clients black out the visible part of password manager desktop apps (1Password, Bitwarden, KeePassXC, Dashlane, LastPass, Proton Pass, Keychain Access and the system password windows) in the frames they send, unless you turn that off. Browser extension popups and Linux Wayland are not covered.
+- **Typed text is not logged.** What Glide types (a password, a card number, a reply) stays in memory for the running task; every log and history file keeps only its length and a kind, such as `[typed 12 chars: password]`.
 - **No telemetry.** Timing logs stay on your machine under `runs/`. Frames go only to the model providers you choose; use a local model if that is not acceptable.
 - **MCP stays local.** HTTP binds to `127.0.0.1` and requires a bearer token. Anyone with the token can use the same brain and see screen images. Share it only with trusted clients.
 

@@ -153,7 +153,7 @@ def test_a_live_tool_call_delivered_again_runs_once():
 
     agent = LiveAgent(SimpleNamespace(clock=SessionClock()), Backend(), None, None)
 
-    async def tool(ev):
+    async def tool(ev, due=None):
         ran.append(ev.call_id)
         await agent._reply(ev, {"ok": True, "n": len(ran)})
 

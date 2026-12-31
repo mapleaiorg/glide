@@ -138,20 +138,30 @@ struct ShimmerBand: View {
     }
 }
 
-/// Capsule under the buddy: state dot, word, stop button.
+/// Capsule under the buddy: state dot, word, optional whole-screen badge, stop button.
 public struct LabelPill: View {
     public let state: BuddyState
     public let text: String
     public var time: Double = 0
+    public var sharingWholeScreen: Bool = false
     public var onStop: () -> Void
     public var onSteer: (() -> Void)?
+    /// At least this wide, Stop kept at the trailing edge (BuddyModel.holdWidth).
+    public var minWidth: CGFloat?
 
-    public init(state: BuddyState, text: String, time: Double = 0, onSteer: (() -> Void)? = nil, onStop: @escaping () -> Void) {
+    public init(state: BuddyState, text: String, time: Double = 0, minWidth: CGFloat? = nil,
+                sharingWholeScreen: Bool = false, onSteer: (() -> Void)? = nil, onStop: @escaping () -> Void) {
         self.state = state
         self.text = text
         self.time = time
+        self.minWidth = minWidth
+        self.sharingWholeScreen = sharingWholeScreen
         self.onStop = onStop
         self.onSteer = onSteer
+    }
+
+    public var showsWholeScreenBadge: Bool {
+        ActivityIndicator.showsWholeScreenBadge(sharingWholeScreen: sharingWholeScreen, state: state)
     }
 
     public var body: some View {
@@ -161,36 +171,66 @@ public struct LabelPill: View {
             labelText
                 .lineLimit(1)
                 .frame(maxWidth: 260, alignment: .leading)
+                .accessibilityLabel(showsWholeScreenBadge
+                                    ? "Glide, \(text). \(ActivityIndicator.wholeScreenAccessibilityLabel)"
+                                    : "Glide, \(text)")
+            if showsWholeScreenBadge {
+                HStack(spacing: 3) {
+                    Image(systemName: "rectangle.dashed.badge.record")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text(ActivityIndicator.wholeScreenBadge)
+                        .font(Theme.Typography.callout.weight(.semibold))
+                }
+                .foregroundStyle(Theme.Palette.canopy)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(Theme.Palette.canopy.opacity(0.14)))
+                .help(ActivityIndicator.wholeScreenAccessibilityLabel)
+                .accessibilityLabel(ActivityIndicator.wholeScreenAccessibilityLabel)
+            }
             if let onSteer {
                 Button(action: onSteer) {
                     Image(systemName: "keyboard")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(Theme.Palette.ink)
-                        .frame(width: 28, height: 28)
+                        .frame(width: Self.stopHit, height: Self.stopHit)
                         .background(Theme.Palette.ink.opacity(0.08), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .help("Stop and start a new request")
                 .accessibilityLabel("Stop and start a new request")
             }
+            // The word, not only an icon: the way out is obvious (Esc twice
+            // does the same through onStop).
             Button(action: onStop) {
-                ZStack {
-                    Circle().fill(Color.black)
-                    RoundedRectangle(cornerRadius: 2).fill(Color.white).frame(width: 10, height: 10)
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 1.5).fill(Theme.Palette.ink).frame(width: 7, height: 7)
+                    Text("Stop").font(Theme.Typography.label).foregroundStyle(Theme.Palette.ink)
                 }
-                .frame(width: 28, height: 28)
+                .padding(.horizontal, 8)
+                .frame(minWidth: Self.stopHit, minHeight: Self.stopHit)
+                .background(Capsule().fill(Theme.Palette.ink.opacity(0.10)))
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Stop task")
+            .accessibilityLabel("Stop Glide")
+            .background(GeometryReader { g in
+                Color.clear.preference(key: StopFrameKey.self, value: g.frame(in: .named("overlay")))
+            })
         }
+        // Its own size always: a held width never squeezes "Stop" to "St…".
+        .fixedSize()
         .padding(.leading, 10)
-        .padding(.trailing, 4)
-        .frame(height: 36)
+        .padding(.trailing, 2)
+        .frame(minWidth: minWidth, alignment: .trailing)
+        .frame(height: Self.stopHit + 4)
         .floatingSurface(Capsule(), material: .ultraThinMaterial)
         .fixedSize()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Glide, \(text)")
     }
+
+    /// The Stop button's hit area, points.
+    public static let stopHit: CGFloat = 24
 
     @ViewBuilder var labelText: some View {
         let t = Text(text).font(Theme.Typography.label).foregroundStyle(Theme.Palette.ink)
@@ -209,22 +249,27 @@ public struct LabelPill: View {
     }
 }
 
-/// Countdown ring + summary + Cancel / Now. Replaces the label pill.
+/// Countdown ring + summary + Cancel / Allow. Replaces the label pill.
 public struct ConfirmPill: View {
     public let summary: String
     public let remaining: Double
     public let total: Double
     public var hovering = false
+    /// Whether a click on Allow counts yet (`BuddyModel.Confirm.armed`); Allow
+    /// is dimmed until then. It still takes the click, so an ignored one is
+    /// logged.
+    public var armed = true
     public var onApprove: (BuddyModel.ConfirmSource) -> Void
     public var onCancel: () -> Void
 
-    public init(summary: String, remaining: Double, total: Double, hovering: Bool = false,
+    public init(summary: String, remaining: Double, total: Double, hovering: Bool = false, armed: Bool = true,
                 onApprove: @escaping (BuddyModel.ConfirmSource) -> Void, onCancel: @escaping () -> Void)
     {
         self.summary = summary
         self.remaining = remaining
         self.total = total
         self.hovering = hovering
+        self.armed = armed
         self.onApprove = onApprove
         self.onCancel = onCancel
     }
@@ -241,15 +286,16 @@ public struct ConfirmPill: View {
             }
             .frame(width: 22, height: 22)
             Text(summary).font(Theme.Typography.label).foregroundStyle(Theme.Palette.ink).lineLimit(1)
-            Text("in \(secs) s").font(Theme.Typography.callout.monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
+            Text("Cancels in \(secs) s").font(Theme.Typography.callout.monospacedDigit()).foregroundStyle(Theme.Palette.ink2)
             Rectangle().fill(Theme.Palette.hairlineStrong).frame(width: 0.5, height: 18)
             Button("Cancel", action: onCancel)
                 .buttonStyle(PillTextButton(color: Theme.Palette.ink, filled: true))
                 .keyboardShortcut(.cancelAction)
             // No Return shortcut: a Return still on its way from the agent's
             // own typed line must never approve. Esc still cancels.
-            Button("Now") { onApprove(Self.buttonSource()) }
+            Button("Allow") { onApprove(Self.buttonSource()) }
                 .buttonStyle(PillTextButton(color: Theme.Palette.canopy, filled: false))
+                .opacity(armed ? 1 : 0.4)
         }
         .padding(.leading, 6)
         .padding(.trailing, 6)
@@ -257,9 +303,9 @@ public struct ConfirmPill: View {
         .floatingSurface(Capsule(), material: .ultraThinMaterial)
         .fixedSize()
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Glide wants to \(summary.lowercased()) in \(secs) seconds")
+        .accessibilityLabel("Glide wants to \(summary.lowercased()). Cancels in \(secs) seconds")
         .accessibilityAction(named: "Cancel", onCancel)
-        .accessibilityAction(named: "Do it now") { onApprove(.accessibility) }
+        .accessibilityAction(named: "Allow") { onApprove(.accessibility) }
     }
 
     /// A click, or a key on the focused button (full keyboard access).

@@ -18,6 +18,8 @@ pub struct Intent {
     scale: f64,
     count: i64,
     button: String,
+    #[serde(default)]
+    element: i64,
 }
 
 fn scaled(v: i64, k: f64) -> i64 {
@@ -41,6 +43,8 @@ impl Intent {
             }
             "repeat" => format!("scroll {x} {y} {} {}", scaled(self.dx,self.scale), scaled(self.dy,self.scale)),
             "press" => format!("press {}",self.keys.join("+")),
+            "element" if self.element < 1 => return Err("no control by that name".into()),
+            "element" => format!("press #{}",self.element),
             "type" => format!("type {}",quote(&self.text)),
             "open" => {
                 if let Some(reason) = link_error(&self.text) {return Err(reason.into());}

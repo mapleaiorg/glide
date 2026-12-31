@@ -13,6 +13,8 @@ import GlideCore
 //   glide-client locate --app NAME --id IDENT [--in-app-frame] [--rect]   element center (or x y w h) in frame pixels
 //   glide-client read --app NAME --id IDENT                        element value or title
 //   glide-client elements --app NAME [--mode ...] [LINE...]        the element table; run `press #N` lines on it
+//   glide-client elements --app NAME --json [--reads N]            the rows as sent, ms per read and per snapshot pass
+//   glide-client elements --app NAME --screen                      the whole-screen table: the rows no other app's window covers
 //   glide-client overlay-demo [--seconds N] [--state all|...]      show the overlay states
 //   glide-client draw-shots --fixture PNG [--fixture-dark PNG] --out DIR   render every drawing offscreen
 //   glide-client doctor                                            permissions and displays
@@ -116,9 +118,14 @@ case "hit":
 case "elements":
     // glide-client elements --app NAME [--mode dry-run|background] ['press #2' ...]
     guard let app = args.app else { fail("elements needs --app") }
+    if args.flags.contains("screen") {
+        Probe.screenElements(app: app)
+        break
+    }
     let mode = args.mode()
     if mode == .drive { fail("elements refuses drive mode") }
-    Probe.elements(app: app, lines: args.positional, mode: mode)
+    Probe.elements(app: app, lines: args.positional, mode: mode, json: args.flags.contains("json"),
+                   reads: Int(args.options["reads"] ?? "") ?? 1)
 case "doctor":
     Doctor.run()
 case "connect":

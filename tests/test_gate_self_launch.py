@@ -121,16 +121,110 @@ def test_ordinary_text_mentioning_glide_is_not_flagged(monkeypatch, text):
     assert verdict(monkeypatch, typed(text)) == "allow"
 
 
+# Each -m glide text below has a -m glide twin: the gate reads both
+# the same, and the parity fixture cannot hold the package name (the public
+# export's leak scan), so the twins are the rule cases the Rust gate checks.
 @pytest.mark.parametrize(
     "text",
     [
         '& "D:\\tools\\glide\\bin\\glide.exe" run --live --yes-live --text hi',
         '& "D:\\Program Files\\Glide\\glide.exe" run --live --yes-live --text hi',
+        '"C:\\Program Files\\Glide\\brain\\python\\python.exe" -I -B -m glide.cli run --live --yes-live',
+        '"C:\\Program Files\\Glide\\brain\\python\\python.exe" -I -B -m glide.cli run --live --yes-live',
+        '& "C:\\Program Files\\Python312\\python.exe" -m glide run --live --yes-live',
+        '& "C:\\Program Files\\Python312\\python.exe" -m glide run --live --yes-live',
+        "py -3.12-64 -m glide run --live --yes-live",
+        "py -3.12-64 -m glide run --live --yes-live",
+        "pythonw.exe -m glide run --live --no-confirm",
+        "pythonw.exe -m glide run --live --no-confirm",
+        "glide.cmd run --live --yes-live",
+        "glide.bat run --live --yes-live",
+        '"C:\\Program Files\\Glide\\glide.cmd" run --live --yes-live',
+        "glide-brain.cmd --no-confirm",
+        '"C:\\Program Files\\Glide\\bin\\glide-brain.cmd" --no-confirm',
+        "glide-windows --mode background --private notepad --text hi --yes",
+        "glide-windows --yes --text hi",
+        "glide-windows --fake --text hi --yes",
+        '& "C:\\Program Files\\Glide\\bin\\glide-windows.exe" --mode background --private notepad --text hi --yes',
+        "glide-linux --mode background --private gedit --text hi --yes",
+        '"C:\\Program Files\\Glide\\glide.exe run --live --yes-live --text C:\\notes\\a.txt',
+        "echo 'hi & C:\\Tools\\python.exe -m glide run --live --yes-live",
+        "echo 'hi & C:\\Tools\\python.exe -m glide run --live --yes-live",
+        'echo "a; /usr/bin/python3 -m glide run --yes-live"',
+        'echo "a; /usr/bin/python3 -m glide run --yes-live"',
+        "dir 'a | C:\\Tools\\glide.exe run --live --yes-live",
+        "python -m -m glide run --live --yes-live",
+        "python -m -m glide run --live --yes-live",
     ],
 )
 def test_the_windows_path_form_is_refused_on_a_windows_client(monkeypatch, text):
     assert starts_glide_agent(text) == "deny"
+    assert verdict(monkeypatch, typed(text), platform="windows", confirmations=False) == "deny"
+
+
+# Never laxer than main (public #2355 review): the quoted path is greedy, so in an
+# unclosed "Program Files\... quote it can run on to a later slash and a later
+# name (glide-brain, python.exe -m, py -m) that asks. main's reading
+# (_GLIDE_AGENT_V1) still sees glide.exe at the start, and its refusal
+# stands. The first three are the review's texts; the slash forms are the
+# ones the PR's reading alone only asked for.
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"Program Files\\Glide\\glide.exe run --live --yes-live --text glide-brain',
+        '"Program Files\\Glide\\glide.exe run --live --yes-live & python.exe -m glide run',
+        '"Program Files\\Glide\\glide.exe run --live --yes-live & python.exe -m glide run',
+        '"Program Files\\Glide\\glide.exe run --live --yes-live --text py -m glide run',
+        '"Program Files\\Glide\\glide.exe run --live --yes-live --text C:\\x\\glide-brain',
+        '"Program Files\\Glide\\glide.exe run --live --yes-live & C:\\Tools\\python.exe -m glide run',
+        '"Program Files\\Glide\\glide.exe run --live --yes-live & C:\\Tools\\python.exe -m glide run',
+        '"Program Files\\Glide\\glide.exe run --live --yes-live --text C:\\py -m glide run',
+        '"C:\\Program Files\\Glide\\glide.exe run --live --yes-live --text a/glide-brain',
+    ],
+)
+def test_a_quoted_program_files_path_keeps_mains_refusal(monkeypatch, text):
+    assert starts_glide_agent(text) == "deny"
+    assert verdict(monkeypatch, typed(text), platform="windows", confirmations=False) == "deny"
     assert verdict(monkeypatch, typed(text), platform="windows") == "deny"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"C:\\Program Files\\Glide\\brain\\python\\python.exe" -I -B -m glide.cli serve',
+        '"C:\\Program Files\\Glide\\brain\\python\\python.exe" -I -B -m glide.cli serve',
+        "py -3.12-64 -m glide serve",
+        "py -3.12-64 -m glide serve",
+        "glide.cmd serve",
+        "glide-brain",
+        "glide-brain.cmd",
+        '"C:\\Program Files\\Glide\\bin\\glide-brain.cmd" --port 8799',
+        "glide-windows --text hi",
+        "glide-windows --mode background --private notepad --text hi",
+        '"C:\\Program Files\\Glide\\bin\\glide-windows.exe" --text hi',
+        "glide-linux --text hi",
+    ],
+)
+def test_windows_launchers_without_checks_off_ask(monkeypatch, text):
+    assert starts_glide_agent(text) == "confirm"
+    assert verdict(monkeypatch, typed(text), platform="windows") == "confirm"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "glide.cmd doctor",
+        "glide-windows --help",
+        "glide-windows -h",
+        "glide-windows --fake",
+        "glide-windows is the Windows client",
+        "glide-linux --help",
+        "Close the Glide brain window",
+    ],
+)
+def test_windows_launchers_non_acting_and_prose_stay_allowed(monkeypatch, text):
+    assert starts_glide_agent(text) is None
+    assert verdict(monkeypatch, typed(text), platform="windows") == "allow"
 
 
 def test_dangerous_shell_text_still_wins(monkeypatch):
@@ -169,6 +263,8 @@ def test_a_backslash_continuation_across_any_line_break_is_one_command(monkeypat
         "glide run ",
         "'glide' run ",
         "\u2028osk run x ",
+        '"C:\\Program Files\\a\\" ',
+        "py -3.12-64 ",
     ],
 )
 def test_the_rule_stays_fast_at_the_type_cap(unit):

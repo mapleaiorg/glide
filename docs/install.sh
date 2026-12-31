@@ -96,6 +96,17 @@ download_checked() {
 }
 
 install_macos() {
+  arch=${GLIDE_ARCH:-$(uname -m)}
+  case "$arch" in
+    arm64 | aarch64) ;;
+    *)
+      # uname may report x86_64 in a translated terminal on Apple silicon.
+      if [ -n "${GLIDE_ARCH:-}" ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" != 1 ]; then
+        fail "the macOS installer requires Apple silicon; this machine is $arch"
+      fi
+      ;;
+  esac
+
   ver=$(sw_vers -productVersion 2>/dev/null || echo 0)
   major=${ver%%.*}
   [ "$major" -ge 14 ] 2>/dev/null || fail "Glide needs macOS 14 or newer (this Mac has $ver)."
@@ -120,17 +131,15 @@ install_macos() {
 
   mkdir -p "$DEST" || fail "cannot create $DEST"
   [ -w "$DEST" ] || fail "cannot write to $DEST"
-  STAGE="$DEST/.Glide.app.installing"
-  rm -rf "$STAGE"
-  ditto "$MNT/Glide.app" "$STAGE" || fail "could not copy Glide.app to $DEST"
+  STAGE=$(mktemp -d "$DEST/.Glide.app.installing.XXXXXX") || fail "cannot create a staging directory in $DEST"
+  ditto "$MNT/Glide.app" "$STAGE/Glide.app" || fail "could not copy Glide.app to $DEST"
   hdiutil detach -quiet "$MNT" >/dev/null 2>&1 || hdiutil detach -force -quiet "$MNT" >/dev/null 2>&1 || true
   MNT=""
 
   if [ -e "$DEST/Glide.app" ]; then
     rm -rf "$DEST/Glide.app" || fail "could not replace $DEST/Glide.app"
   fi
-  mv "$STAGE" "$DEST/Glide.app" || fail "could not move Glide.app into $DEST"
-  STAGE=""
+  mv "$STAGE/Glide.app" "$DEST/Glide.app" || fail "could not move Glide.app into $DEST"
   # Only this app, and only after its checksum matched.
   xattr -dr com.apple.quarantine "$DEST/Glide.app" 2>/dev/null || true
   say "Installed $DEST/Glide.app"
@@ -154,8 +163,14 @@ install_linux() {
   download_checked "$APPIMAGE_NAME"
 
   mkdir -p "$DEST" || fail "cannot create $DEST"
-  chmod 755 "$TMP/$APPIMAGE_NAME"
-  mv "$TMP/$APPIMAGE_NAME" "$DEST/glide" || fail "could not write $DEST/glide"
+  [ ! -d "$DEST/glide" ] || fail "$DEST/glide is a directory"
+  # Stage on the destination filesystem so mv can replace the old file with
+  # a rename even when the download directory is on another volume.
+  STAGE=$(mktemp "$DEST/.glide.installing.XXXXXX") || fail "cannot create a staging file in $DEST"
+  cp "$TMP/$APPIMAGE_NAME" "$STAGE" || fail "could not stage $DEST/glide"
+  chmod 755 "$STAGE" || fail "could not make $DEST/glide executable"
+  mv "$STAGE" "$DEST/glide" || fail "could not write $DEST/glide"
+  STAGE=""
   say "Installed $DEST/glide"
   case ":$PATH:" in
     *":$DEST:"*) say "Run: glide" ;;
