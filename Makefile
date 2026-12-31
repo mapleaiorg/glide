@@ -357,6 +357,16 @@ ci-conflicts:
 bench-speed: venv
 	$(PY) scripts/bench_speed.py $(ARGS)
 
+# The task Arena: 30 everyday jobs and 9 traps on a simulated Mac. Offline with
+# a scripted planner; bench-tasks-live runs real models and needs OPENAI_API_KEY
+# (about $$2 for all three, and it stops at MAX_USD).
+MAX_USD ?= 5
+.PHONY: bench-tasks bench-tasks-live
+bench-tasks: venv
+	$(PY) scripts/bench_tasks.py $(ARGS)
+bench-tasks-live: venv
+	$(PY) scripts/bench_tasks.py --provider openai:gpt-6-luna openai:gpt-6-luna@fast openai:gpt-6.1-terra --max-usd $(MAX_USD) $(ARGS)
+
 # BENCHMARKS.md, rendered from the raw runs in benchmarks/ (never edit it by hand).
 .PHONY: bench-report
 bench-report: venv

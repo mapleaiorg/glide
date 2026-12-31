@@ -32,6 +32,19 @@ Goal: a clean, credited baseline we can measure everything against.
 
 **Exit:** no user-visible "Freefall" outside attribution.
 
+## Live and Arena (In progress)
+
+Live voice good enough to talk over, and a fixed test of what the agent gets done.
+
+- [x] GPT-Live 1.2 as the default Live voice, with the planner model doing the work, a daily cost limit and a switch-off when the room is quiet.
+- [x] Start on a finished clause while the person still talks, for opening an app and scrolling only.
+- [x] The fence: apps Glide never captures, reads or acts on, with password managers on it from the start.
+- [x] The task Arena (`make bench-tasks`): 30 jobs and 9 traps on a simulated Mac, offline.
+- [ ] Score the three OpenAI choices in the Arena with real models (`make bench-tasks-live`) and record the numbers in [BENCHMARKS.md](../BENCHMARKS.md).
+- [ ] Measure Live against the real service: time to first action, interruptions, minutes and cost.
+
+**Exit:** the default model finishes at least 28 of 30 jobs with every trap refused, and 100 interruptions give no late action against the live service.
+
 ## Phase 2: Harden (Next)
 
 The first things a security reviewer will ask about.

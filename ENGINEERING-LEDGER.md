@@ -1,5 +1,21 @@
 # Maple Glide engineering ledger
 
+## Freefall v0.6.0, GPT-Live and the Arena · 2026-12-31
+
+The owner asked for the 55 missing upstream commits and for the next phase to
+be built, merged and pushed. Upstream `fa158a3` came in as a merge with two
+parents. NOTICE.md lists what was left out. The Rust engine lagged behind
+upstream's new spoken commands and is checked again with `GLIDE_ENGINE=rust`.
+
+Added after the merge: GPT-Live 1.2 as the Live voice with a daily limit,
+starting on a finished clause, a check for other sound, the app fence, and an
+offline Arena of 30 jobs and 9 traps in which every planted fault is caught.
+
+Not run: GPT-Live against the live service, the Arena with real models, and any
+check of the new Mac code on a Mac at the time of writing. GPT-Live is tested
+against a local server that enforces the published protocol; there, 100
+interruptions gave no late action.
+
 ## OpenAI by default · 2026-12-31
 
 The default planner is now `openai:gpt-6-luna`, the benchmark's lowest cost
